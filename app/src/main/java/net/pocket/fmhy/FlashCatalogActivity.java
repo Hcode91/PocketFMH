@@ -165,7 +165,7 @@ public class FlashCatalogActivity extends Activity {
         action.setTextSize(14);
         action.setTypeface(Typeface.DEFAULT_BOLD);
         action.setPadding(dp(12), dp(8), dp(4), dp(8));
-        action.setOnClickListener(v -> { if (crawling) finishCrawl(); else startCrawl(true); });
+        action.setOnClickListener(v -> { if (crawling) finishCrawl(); else startActivity(new Intent(this, FlashBrowserActivity.class).putExtra("url", site)); });
         top.addView(action);
         col.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
@@ -216,8 +216,8 @@ public class FlashCatalogActivity extends Activity {
         } else {
             for (FlashCatalog.Entry e : FlashCatalog.load(this, site)) { all.add(e); index(e); }
             applyFilter();
-            if (all.isEmpty()) startCrawl(false);
-            else { action.setText("Refresh"); status.setText(all.size() + " games · tap Refresh to look for more"); }
+            action.setText("Browse site");
+            status.setText(all.isEmpty() ? "No games yet. Tap Browse site and scroll; game links are collected as you go." : all.size() + " games · tap Browse site to find more");
         }
     }
 
@@ -505,6 +505,16 @@ public class FlashCatalogActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refreshLibrary();
+        if (!merged && !crawling) {
+            ArrayList<FlashCatalog.Entry> fresh = FlashCatalog.load(this, site);
+            if (fresh.size() != all.size()) {
+                all.clear(); seenUrl.clear(); seenTitle.clear();
+                for (FlashCatalog.Entry e : fresh) { all.add(e); index(e); }
+                status.setText(all.size() + " games · tap Browse site to find more");
+                applyFilter();
+                return;
+            }
+        }
         adapter.notifyDataSetChanged();
     }
 
@@ -516,7 +526,6 @@ public class FlashCatalogActivity extends Activity {
         ui.removeCallbacksAndMessages(null);
         if (crawl != null) { crawl.stopLoading(); crawl.destroy(); crawl = null; }
         if (sniff != null) { sniff.stopLoading(); sniff.destroy(); sniff = null; }
-        if (!merged && !all.isEmpty()) FlashCatalog.save(this, site, all);
         super.onDestroy();
     }
 

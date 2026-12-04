@@ -779,7 +779,7 @@ public class MainActivity extends Activity {
             Row h = row(HEAD);
             h.s1 = "Multi-game sites (" + sites.size() + ")";
             out.add(h);
-            out.add(text("Tap a site to read its game list inside the app. Tap a game to fetch it into your library."));
+            out.add(text("Open a site and scroll. Game links are collected as you go; tap the Games pill to see them, then tap a game to fetch it into your library."));
             Row all = row(ACTION);
             all.s1 = "Browse every collected list";
             all.click = () -> startActivity(new Intent(this, FlashCatalogActivity.class));
@@ -788,8 +788,8 @@ public class MainActivity extends Activity {
                 Row r = row(LINKROW);
                 r.s1 = i.name;
                 int n = FlashCatalog.count(this, i.url());
-                r.s2 = n > 0 ? n + " games collected" : (i.desc.isEmpty() ? i.url() : i.desc);
-                r.click = () -> startActivity(new Intent(this, FlashCatalogActivity.class).putExtra("site", i.url()).putExtra("name", i.name));
+                r.s2 = n > 0 ? n + " games collected so far" : (i.desc.isEmpty() ? i.url() : i.desc);
+                r.click = () -> startActivity(new Intent(this, FlashBrowserActivity.class).putExtra("url", i.url()));
                 out.add(r);
             }
         }

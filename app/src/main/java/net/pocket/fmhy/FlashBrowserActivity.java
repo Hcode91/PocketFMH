@@ -8,7 +8,10 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -34,6 +37,13 @@ public class FlashBrowserActivity extends Activity {
     final LinkedHashMap<String, String> found = new LinkedHashMap<>();
     final java.util.concurrent.ConcurrentHashMap<String, java.util.Map<String, String>> seenHeaders = new java.util.concurrent.ConcurrentHashMap<>();
     String ogImage = "", pageTitle = "";
+    // game-link collector
+    TextView games;
+    final Handler ui = new Handler(Looper.getMainLooper());
+    final ArrayList<FlashCatalog.Entry> entries = new ArrayList<>();
+    final HashSet<String> seenUrl = new HashSet<>(), seenTitle = new HashSet<>();
+    String siteKey = "";
+    boolean collectQueued;
     boolean bootViaDocStart;
     final int bg = 0xFF090C16, panel = 0xFF151A2C, accent = 0xFF35E8DA, fg = 0xFFFFFFFF, muted = 0xFFA3A9C2;
 
@@ -65,6 +75,22 @@ public class FlashBrowserActivity extends Activity {
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(0, -2, 1);
         ap.leftMargin = dp(4);
         top.addView(addr, ap);
+        games = new TextView(this);
+        games.setText("Games 0");
+        games.setTextSize(13);
+        games.setTypeface(null, Typeface.BOLD);
+        games.setTextColor(accent);
+        games.setPadding(dp(12), dp(8), dp(12), dp(8));
+        GradientDrawable gg = new GradientDrawable();
+        gg.setColor(0xFF0B2B33);
+        gg.setStroke(dp(1), accent);
+        gg.setCornerRadius(dp(18));
+        games.setBackground(gg);
+        games.setVisibility(View.GONE);
+        games.setOnClickListener(v -> openList());
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-2, -2);
+        gp.rightMargin = dp(8);
+        top.addView(games, gp);
         save = new TextView(this);
         save.setText("Save game");
         save.setTextSize(13);
@@ -105,6 +131,9 @@ public class FlashBrowserActivity extends Activity {
             bootViaDocStart = true;
         }
 
+        web.setOnScrollChangeListener((v, x, y, ox, oy) -> queueCollect(500));
+        queueCollect(2500);
+
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onProgressChanged(WebView v, int p) { bar.setProgress(p); bar.setVisibility(p >= 100 ? View.INVISIBLE : View.VISIBLE); }
         });
@@ -141,6 +170,64 @@ public class FlashBrowserActivity extends Activity {
 
         String url = getIntent().getStringExtra("url");
         web.loadUrl(url == null || url.isEmpty() ? "https://flashmuseum.net/" : url);
+    }
+
+    void queueCollect(long delay) {
+        if (collectQueued) return;
+        collectQueued = true;
+        ui.postDelayed(() -> { collectQueued = false; collect(); }, delay);
+    }
+
+    static String originOf(String u) {
+        try { Uri x = Uri.parse(u); return x.getScheme() + "://" + x.getHost() + (x.getPort() > 0 ? ":" + x.getPort() : ""); } catch (Exception e) { return ""; }
+    }
+
+    /** Looks for game-page links on whatever is on screen right now and adds them to this site's list. */
+    void collect() {
+        if (web == null) return;
+        queueCollect(2000);
+        final String url = web.getUrl();
+        if (url == null || !url.startsWith("http") || FlashWeb.HOST.equals(Uri.parse(url).getHost())) return;
+        final String key = originOf(url);
+        web.evaluateJavascript(FlashCatalogActivity.EXTRACT + "(false)", value -> {
+            try {
+                if (value == null || value.equals("null") || web == null) return;
+                if (!key.equals(siteKey)) {
+                    siteKey = key;
+                    entries.clear(); seenUrl.clear(); seenTitle.clear();
+                    for (FlashCatalog.Entry e : FlashCatalog.load(this, key)) { entries.add(e); seenUrl.add(FlashCatalog.normUrl(e.url)); seenTitle.add(FlashCatalog.norm(e.title)); }
+                }
+                JSONObject j = new JSONObject(String.valueOf(new JSONTokener(value).nextValue()));
+                JSONArray g = j.optJSONArray("games");
+                int fresh = 0;
+                if (g != null) for (int i = 0; i < g.length(); i++) {
+                    JSONObject o = g.getJSONObject(i);
+                    FlashCatalog.Entry e = new FlashCatalog.Entry();
+                    e.url = o.optString("u");
+                    e.title = o.optString("t").trim();
+                    e.thumb = o.optString("i");
+                    e.site = key;
+                    String ku = FlashCatalog.normUrl(e.url), kt = FlashCatalog.norm(e.title);
+                    if (e.url.isEmpty() || seenUrl.contains(ku) || (!kt.isEmpty() && seenTitle.contains(kt))) continue;
+                    if (FlashCatalog.normUrl(url).equals(ku)) continue;
+                    entries.add(e);
+                    seenUrl.add(ku);
+                    if (!kt.isEmpty()) seenTitle.add(kt);
+                    fresh++;
+                }
+                if (fresh > 0) FlashCatalog.save(this, key, entries);
+                if (!entries.isEmpty()) {
+                    games.setVisibility(View.VISIBLE);
+                    games.setText("Games " + entries.size());
+                }
+            } catch (Exception ignored) { }
+        });
+    }
+
+    void openList() {
+        if (siteKey.isEmpty()) return;
+        String host = Uri.parse(siteKey).getHost();
+        startActivity(new Intent(this, FlashCatalogActivity.class).putExtra("site", siteKey).putExtra("name", host == null ? siteKey : host.replaceFirst("^www\\.", "")));
     }
 
     /** Records a SWF the page asked for. Called from WebView's network thread. */
@@ -231,6 +318,7 @@ public class FlashBrowserActivity extends Activity {
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
         if (web != null) { web.stopLoading(); web.destroy(); web = null; }
         super.onDestroy();
     }

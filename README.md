@@ -10,12 +10,12 @@ Unofficial Android directory companion for the FMHY wiki.
 Data comes from the FMHY wiki pages on GitHub (fmhy/edit) and is refreshed from the app. Build via Actions > Build APK. Device behavior not yet tested.
 
 
-## Flash library (v0.5)
+## Flash library (v0.6)
 
 The **Flash** tab lists every site in FMHY's Gaming > Browser Games > Multi-Game Sites.
-Tap a site and the app reads its game list in a hidden browser (following pagination and category links, dropping duplicates) and shows it as a searchable grid with thumbnails.
-Tap a game and the app loads its page in the background with Ruffle injected, catches the `.swf`, saves it to your library and offers to play it.
+Open a site in the in-app browser and scroll: game-page links are detected automatically (duplicates dropped) and a **Games N** pill counts them. Tap it for a searchable grid with thumbnails.
+Tap a game and the app loads its page in the background with Ruffle injected, catches the `.swf`, saves it to your library and offers to play it. If you are already on a game page, **Save game** does the same.
 Saved games play offline with on-screen virtual keys. You can also import a `.swf`, add one from a link, or open a site by address.
 
-Limits: lists are read with a generic heuristic, so some sites may come back empty or partial. Only the `.swf` is saved, so games that need extra files or online features may fail, and HTML5-only games have no `.swf` to fetch.
+Limits: game links are found with a generic heuristic, so some sites may need a few scrolls or may not be detected. Only the `.swf` is saved, so games that need extra files or online features may fail, and HTML5-only games have no `.swf` to fetch.
 Ruffle is downloaded from npm during the CI build and is not committed.
