@@ -1,0 +1,147 @@
+package net.pocket.fmhy;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/** Plays an HTML5 game from its offline copy, with optional on-screen keys on top. */
+public class WebGamePlayerActivity extends Activity {
+    WebView web;
+    FrameLayout root, pad;
+    FlashLib.Game game;
+    WebCache cache;
+    SharedPreferences prefs;
+    int opacity = 60;
+    boolean topUp;
+    String ua = "";
+
+    int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        prefs = getSharedPreferences("pocket", 0);
+        opacity = prefs.getInt("flashOpacity", 60);
+        game = FlashLib.find(this, getIntent().getStringExtra("id"));
+        if (game == null) { Toast.makeText(this, "Game not found", Toast.LENGTH_SHORT).show(); finish(); return; }
+        game.played = System.currentTimeMillis();
+        FlashLib.update(this, game);
+        cache = new WebCache(WebCache.dir(this, game.id));
+
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        web = new WebView(this);
+        web.setBackgroundColor(Color.BLACK);
+        web.setFocusable(true);
+        web.setFocusableInTouchMode(true);
+        root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setSupportMultipleWindows(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        ua = s.getUserAgentString();
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                return cache.handle(r, ua, topUp);
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                String sch = r.getUrl().getScheme();
+                return !("http".equals(sch) || "https".equals(sch));
+            }
+        });
+
+        buildPad();
+
+        TextView menu = new TextView(this);
+        menu.setText("⋮");
+        menu.setTextColor(Color.WHITE);
+        menu.setTextSize(22);
+        menu.setGravity(Gravity.CENTER);
+        GradientDrawable mg = new GradientDrawable();
+        mg.setColor(0x66000000);
+        mg.setCornerRadius(dp(20));
+        menu.setBackground(mg);
+        menu.setOnClickListener(v -> showMenu());
+        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.START);
+        mp.setMargins(dp(12), dp(12), 0, 0);
+        root.addView(menu, mp);
+
+        load();
+        web.requestFocus();
+    }
+
+    void load() { web.loadUrl(game.startUrl == null || game.startUrl.isEmpty() ? game.pageUrl : game.startUrl); }
+
+    void buildPad() {
+        if (pad != null) root.removeView(pad);
+        pad = KeyPad.build(this, web, game.layout, opacity);
+        root.addView(pad, 1, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    void showMenu() {
+        KeyPad.releaseAll(pad);
+        String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Restart game", "Back to library"};
+        new AlertDialog.Builder(this).setTitle(game.title).setItems(items, (d, w) -> {
+            if (w == 0) chooseLayout();
+            else if (w == 1) { opacity = opacity >= 90 ? 20 : opacity + 20; prefs.edit().putInt("flashOpacity", opacity).apply(); buildPad(); }
+            else if (w == 2) {
+                topUp = !topUp;
+                if (!topUp) cache.save();
+                Toast.makeText(this, topUp ? "Files not yet saved will be fetched and kept. Play on to cover more of the game." : "Saved.", Toast.LENGTH_LONG).show();
+            }
+            else if (w == 3) load();
+            else finish();
+        }).show();
+    }
+
+    void chooseLayout() {
+        new AlertDialog.Builder(this).setTitle("On-screen keys")
+            .setSingleChoiceItems(KeyPad.NAMES, KeyPad.index(game.layout), (d, w) -> {
+                game.layout = KeyPad.IDS[w];
+                FlashLib.update(this, game);
+                buildPad();
+                d.dismiss();
+            }).show();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) getWindow().getDecorView().setSystemUiVisibility(
+            View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        KeyPad.releaseAll(pad);
+        if (topUp && cache != null) cache.save();
+        if (web != null) web.onPause();
+    }
+    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
+
+    @Override protected void onDestroy() {
+        if (topUp && cache != null) cache.save();
+        if (web != null) { web.loadUrl("about:blank"); web.destroy(); web = null; }
+        super.onDestroy();
+    }
+}

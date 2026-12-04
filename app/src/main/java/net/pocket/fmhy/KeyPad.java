@@ -25,7 +25,7 @@ final class KeyPad {
         String js = "(function(){var N=" + k[2] + ";function f(t){try{var e=new KeyboardEvent('" + type + "',{key:'" + k[0]
             + "',code:'" + k[1] + "',bubbles:true,cancelable:true,composed:true});"
             + "Object.defineProperty(e,'keyCode',{get:function(){return N}});Object.defineProperty(e,'which',{get:function(){return N}});"
-            + "t.dispatchEvent(e)}catch(x){}}f(window.__player||document.body)})()";
+            + "t.dispatchEvent(e)}catch(x){}}f(window.__player||document.activeElement||document.body)})()";
         target.post(() -> target.evaluateJavascript(js, null));
     }
 

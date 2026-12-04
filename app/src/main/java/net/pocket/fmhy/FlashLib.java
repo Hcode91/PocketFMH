@@ -19,7 +19,8 @@ final class FlashLib {
     static final long MAX_SWF = 80L * 1024 * 1024;
 
     static final class Game {
-        String id = "", title = "", pageUrl = "", swfUrl = "", layout = "arrows", vars = "";
+        String id = "", title = "", pageUrl = "", swfUrl = "", layout = "arrows", vars = "", kind = "", startUrl = "";
+        boolean web() { return "web".equals(kind); }
         long added, played;
     }
 
@@ -51,7 +52,9 @@ final class FlashLib {
                     g.vars = o.optString("vars");
                     g.added = o.optLong("added");
                     g.played = o.optLong("played");
-                    if (!g.id.isEmpty() && swf(c, g.id).exists()) out.add(g);
+                    g.kind = o.optString("kind");
+                    g.startUrl = o.optString("start");
+                    if (!g.id.isEmpty() && (g.web() ? WebCache.dir(c, g.id).exists() : swf(c, g.id).exists())) out.add(g);
                 }
             } catch (Exception ignored) { }
         }
@@ -65,7 +68,7 @@ final class FlashLib {
                 for (Game g : list) {
                     JSONObject o = new JSONObject();
                     o.put("id", g.id); o.put("title", g.title); o.put("page", g.pageUrl); o.put("swf", g.swfUrl);
-                    o.put("layout", g.layout); o.put("vars", g.vars); o.put("added", g.added); o.put("played", g.played);
+                    o.put("layout", g.layout); o.put("vars", g.vars); o.put("added", g.added); o.put("played", g.played); o.put("kind", g.kind); o.put("start", g.startUrl);
                     a.put(o);
                 }
                 File tmp = new File(index(c).getPath() + ".tmp");
@@ -84,6 +87,7 @@ final class FlashLib {
     static void delete(Context c, Game g) {
         swf(c, g.id).delete();
         thumb(c, g.id).delete();
+        WebCache.deleteTree(WebCache.dir(c, g.id));
         ArrayList<Game> list = load(c);
         for (Iterator<Game> it = list.iterator(); it.hasNext(); ) if (it.next().id.equals(g.id)) it.remove();
         save(c, list);
@@ -92,6 +96,10 @@ final class FlashLib {
     static Game find(Context c, String id) {
         for (Game g : load(c)) if (g.id.equals(id)) return g;
         return null;
+    }
+
+    static android.content.Intent playIntent(Context c, Game g) {
+        return new android.content.Intent(c, g.web() ? WebGamePlayerActivity.class : FlashPlayerActivity.class).putExtra("id", g.id);
     }
 
     static String newId() { return Long.toString(System.currentTimeMillis(), 36) + Integer.toString(new Random().nextInt(1296), 36); }
@@ -208,7 +216,7 @@ final class FlashLib {
         return g;
     }
 
-    private static void saveThumb(Context c, String id, String thumbUrl, String ua, Bitmap shot) {
+    static void saveThumb(Context c, String id, String thumbUrl, String ua, Bitmap shot) {
         Bitmap bmp = null;
         if (thumbUrl != null && thumbUrl.startsWith("http")) {
             try {

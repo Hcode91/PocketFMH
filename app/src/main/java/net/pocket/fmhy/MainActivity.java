@@ -731,7 +731,7 @@ public class MainActivity extends Activity {
     Row gameKid(FlashLib.Game g) {
         Row k = row(CAT);
         k.s1 = g.title;
-        k.s2 = g.played == 0 ? "New" : "Played " + ago(g.played);
+        k.s2 = (g.web() ? "Web · " : "") + (g.played == 0 ? "New" : "Played " + ago(g.played));
         File t = FlashLib.thumb(this, g.id);
         k.s3 = t.exists() ? t.getPath() : "";
         k.click = () -> play(g);
@@ -797,7 +797,7 @@ public class MainActivity extends Activity {
     }
 
     void openFlashSite(String url) { startActivity(new Intent(this, FlashBrowserActivity.class).putExtra("url", url)); }
-    void play(FlashLib.Game g) { startActivity(new Intent(this, FlashPlayerActivity.class).putExtra("id", g.id)); }
+    void play(FlashLib.Game g) { startActivity(FlashLib.playIntent(this, g)); }
 
     interface TextCb { void got(String s); }
 

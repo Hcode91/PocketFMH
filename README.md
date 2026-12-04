@@ -19,3 +19,9 @@ Saved games play offline with on-screen virtual keys. You can also import a `.sw
 
 Limits: game links are found with a generic heuristic, so some sites may need a few scrolls or may not be detected. Only the `.swf` is saved, so games that need extra files or online features may fail, and HTML5-only games have no `.swf` to fetch.
 Ruffle is downloaded from npm during the CI build and is not committed.
+
+## Offline copies of HTML5 games (v0.7)
+
+In the in-app browser, open a game page and tap **Offline save**. The page reloads and every file it loads is stored on your phone while you play. Tap **Stop**, pick the page that starts the game, name it, and it appears in the Flash library tab. Playing it later loads from the stored copy under its original address. In the player's menu, **Add missing files while I play** tops the copy up.
+
+Limits: multiplayer or server-dependent games, logins, and files you never triggered while recording won't work offline.

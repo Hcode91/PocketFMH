@@ -350,7 +350,7 @@ public class FlashCatalogActivity extends Activity {
 
     void open(FlashCatalog.Entry e) {
         FlashLib.Game have = inLibrary.get(FlashCatalog.normUrl(e.url));
-        if (have != null) { startActivity(new Intent(this, FlashPlayerActivity.class).putExtra("id", have.id)); return; }
+        if (have != null) { startActivity(FlashLib.playIntent(this, have)); return; }
         if (resolving) return;
         startResolve(e);
     }

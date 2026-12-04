@@ -43,6 +43,11 @@ public class FlashBrowserActivity extends Activity {
     final ArrayList<FlashCatalog.Entry> entries = new ArrayList<>();
     final HashSet<String> seenUrl = new HashSet<>(), seenTitle = new HashSet<>();
     String siteKey = "";
+    // offline recording of HTML5 games
+    volatile WebCache rec;
+    String recId = "", recPage = "", uaStr = "";
+    TextView recBtn;
+    long lastRecUi;
     boolean collectQueued;
     boolean bootViaDocStart;
     final int bg = 0xFF090C16, panel = 0xFF151A2C, accent = 0xFF35E8DA, fg = 0xFFFFFFFF, muted = 0xFFA3A9C2;
@@ -91,6 +96,20 @@ public class FlashBrowserActivity extends Activity {
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-2, -2);
         gp.rightMargin = dp(8);
         top.addView(games, gp);
+        recBtn = new TextView(this);
+        recBtn.setText("Offline save");
+        recBtn.setTextSize(12);
+        recBtn.setTypeface(null, Typeface.BOLD);
+        recBtn.setTextColor(0xFFFFFFFF);
+        recBtn.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable rg = new GradientDrawable();
+        rg.setColor(0xFF2A2F4A);
+        rg.setCornerRadius(dp(18));
+        recBtn.setBackground(rg);
+        recBtn.setOnClickListener(v -> { if (rec == null) startRecording(); else stopRecording(); });
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-2, -2);
+        rp.rightMargin = dp(8);
+        top.addView(recBtn, rp);
         save = new TextView(this);
         save.setText("Save game");
         save.setTextSize(13);
@@ -115,6 +134,7 @@ public class FlashBrowserActivity extends Activity {
         setContentView(root);
 
         WebSettings s = web.getSettings();
+        uaStr = s.getUserAgentString();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
@@ -146,6 +166,8 @@ public class FlashBrowserActivity extends Activity {
                     try { if (r.getRequestHeaders() != null) seenHeaders.put(u.toString(), new java.util.HashMap<>(r.getRequestHeaders())); } catch (Throwable ignored) { }
                     note(u.toString(), "");
                 }
+                WebCache rc = rec;
+                if (rc != null) { WebResourceResponse x = rc.handle(r, uaStr, true); if (x != null) return x; }
                 return null;
             }
 
@@ -170,6 +192,86 @@ public class FlashBrowserActivity extends Activity {
 
         String url = getIntent().getStringExtra("url");
         web.loadUrl(url == null || url.isEmpty() ? "https://flashmuseum.net/" : url);
+    }
+
+    // ---------------------------------------------------------------- offline copy of HTML5 games
+
+    void startRecording() {
+        final String url = web.getUrl();
+        if (url == null || !url.startsWith("http")) return;
+        new AlertDialog.Builder(this).setTitle("Save this game for offline")
+            .setMessage("The page will reload. Then play the game for a minute or two, going through the menus and the first levels, so every file it needs is stored. Tap Stop when you're done.\n\nOnline games, and games that need a login or server, won't work offline.")
+            .setPositiveButton("Start", (d, w) -> {
+                recId = FlashLib.newId();
+                recPage = url;
+                WebCache c = new WebCache(WebCache.dir(this, recId));
+                c.onChange = () -> {
+                    long now = System.currentTimeMillis();
+                    if (now - lastRecUi < 600) return;
+                    lastRecUi = now;
+                    runOnUiThread(() -> { WebCache x = rec; if (x != null) recBtn.setText("● " + x.count() + " files · " + (x.bytes / 1048576) + " MB · Stop"); });
+                };
+                rec = c;
+                recBtn.setText("● 0 files · Stop");
+                web.loadUrl(url);
+            }).setNegativeButton("Cancel", null).show();
+    }
+
+    void stopRecording() {
+        final WebCache rc = rec;
+        rec = null;
+        recBtn.setText("Offline save");
+        if (rc == null) return;
+        rc.save();
+        Bitmap shot = null;
+        try {
+            shot = Bitmap.createBitmap(Math.max(1, web.getWidth()), Math.max(1, web.getHeight()), Bitmap.Config.ARGB_8888);
+            web.draw(new Canvas(shot));
+        } catch (Throwable t) { shot = null; }
+        final Bitmap fshot = shot;
+        final String id = recId, page = recPage;
+        if (rc.count() == 0) {
+            WebCache.deleteTree(rc.dir);
+            Toast.makeText(this, "Nothing was recorded", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final ArrayList<String> docs;
+        final String busy;
+        synchronized (rc) { docs = new ArrayList<>(rc.htmlDocs); }
+        busy = rc.busiestHost();
+        Collections.sort(docs, (a, b) -> Boolean.compare(!Uri.parse(b).getHost().equals(busy), !Uri.parse(a).getHost().equals(busy)));
+        if (docs.isEmpty()) docs.add(page);
+        while (docs.size() > 8) docs.remove(docs.size() - 1);
+        String[] labels = new String[docs.size()];
+        for (int i = 0; i < labels.length; i++) {
+            Uri u = Uri.parse(docs.get(i));
+            labels[i] = (i == 0 ? "Recommended: " : "") + u.getHost() + (u.getPath() == null ? "" : u.getPath());
+        }
+        new AlertDialog.Builder(this).setTitle("Which page starts the game?").setItems(labels, (d, w) -> {
+            final String start = docs.get(w);
+            final EditText e = new EditText(this);
+            e.setSingleLine(true);
+            String t = FlashLib.cleanTitle(pageTitle.isEmpty() ? web.getTitle() : pageTitle);
+            e.setText(t.equals("Flash game") ? "" : t);
+            FrameLayout box = new FrameLayout(this);
+            box.setPadding(dp(20), dp(8), dp(20), 0);
+            box.addView(e);
+            new AlertDialog.Builder(this).setTitle("Name this game").setView(box).setPositiveButton("Save", (dd, k) -> {
+                FlashLib.Game g = new FlashLib.Game();
+                g.id = id;
+                g.kind = "web";
+                g.title = e.getText().toString().trim().isEmpty() ? "Web game" : e.getText().toString().trim();
+                g.pageUrl = page;
+                g.startUrl = start;
+                g.layout = "none";
+                g.added = System.currentTimeMillis();
+                ArrayList<FlashLib.Game> list = FlashLib.load(this);
+                list.add(g);
+                FlashLib.save(this, list);
+                FlashLib.saveThumb(this, id, ogImage, uaStr, fshot);
+                Toast.makeText(this, "Saved “" + g.title + "”. Find it in your Flash library.", Toast.LENGTH_LONG).show();
+            }).setNegativeButton("Discard", (dd, k) -> WebCache.deleteTree(rc.dir)).show();
+        }).setNegativeButton("Discard", (d, w) -> WebCache.deleteTree(rc.dir)).show();
     }
 
     void queueCollect(long delay) {
@@ -319,6 +421,9 @@ public class FlashBrowserActivity extends Activity {
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        WebCache rc = rec;
+        rec = null;
+        if (rc != null) WebCache.deleteTree(rc.dir);
         if (web != null) { web.stopLoading(); web.destroy(); web = null; }
         super.onDestroy();
     }
