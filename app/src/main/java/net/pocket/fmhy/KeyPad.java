@@ -17,10 +17,16 @@ final class KeyPad {
         return 0;
     }
 
+    /** Sends a key to the game as a keyboard event with explicit key/code/keyCode, the same for press and release. */
     static void send(WebView target, int action, int code) {
-        long t = SystemClock.uptimeMillis();
-        target.dispatchKeyEvent(new KeyEvent(t, t, action, code, 0));
-        if (action == KeyEvent.ACTION_UP) jsUp(target, code);
+        String[] k = dom(code);
+        if (k == null) return;
+        String type = action == KeyEvent.ACTION_DOWN ? "keydown" : "keyup";
+        String js = "(function(){var N=" + k[2] + ";function f(t){try{var e=new KeyboardEvent('" + type + "',{key:'" + k[0]
+            + "',code:'" + k[1] + "',bubbles:true,cancelable:true,composed:true});"
+            + "Object.defineProperty(e,'keyCode',{get:function(){return N}});Object.defineProperty(e,'which',{get:function(){return N}});"
+            + "t.dispatchEvent(e)}catch(x){}}f(window.__player||document.body)})()";
+        target.post(() -> target.evaluateJavascript(js, null));
     }
 
     /** DOM names for the keys the pad uses: {key, code, keyCode}. */
@@ -39,17 +45,6 @@ final class KeyPad {
                 }
                 return null;
         }
-    }
-
-    /** Backup release: also tell the page directly that the key is up, so a lost key-up can never leave a key stuck. */
-    static void jsUp(WebView target, int code) {
-        String[] k = dom(code);
-        if (k == null) return;
-        String js = "(function(){var N=" + k[2] + ";function f(t){try{var e=new KeyboardEvent('keyup',{key:'" + k[0].replace("'", "\\'") + "',code:'" + k[1]
-            + "',bubbles:true,cancelable:true});Object.defineProperty(e,'keyCode',{get:function(){return N}});"
-            + "Object.defineProperty(e,'which',{get:function(){return N}});t.dispatchEvent(e)}catch(x){}}"
-            + "f(window.__player||document);f(document)})()";
-        target.post(() -> target.evaluateJavascript(js, null));
     }
 
     /** Lifts every held key on the overlay (used when the game is paused or a menu opens). */
@@ -89,7 +84,6 @@ final class KeyPad {
         void apply(boolean[] want) {
             for (int i = 0; i < 4; i++) {
                 if (want[i] != down[i]) {
-                    if (want[i]) target.requestFocus();
                     send(target, want[i] ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, keys[i]);
                     down[i] = want[i];
                 }
