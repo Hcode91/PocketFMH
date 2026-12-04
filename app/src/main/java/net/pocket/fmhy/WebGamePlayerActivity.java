@@ -28,6 +28,7 @@ public class WebGamePlayerActivity extends Activity {
     SharedPreferences prefs;
     int opacity = 60;
     boolean topUp;
+    boolean adsOff = true;
     String ua = "";
     Controls controls;
     int vw;
@@ -80,6 +81,7 @@ public class WebGamePlayerActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                if (adsOff) { WebResourceResponse ad = AdBlock.intercept(r.getUrl()); if (ad != null) return ad; }
                 return cache.handle(r, ua, topUp);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -91,6 +93,7 @@ public class WebGamePlayerActivity extends Activity {
             }
         });
 
+        adsOff = prefs.getBoolean("adblock", true);
         controls = new Controls(this, root, web, "w_" + game.id);
         buildPad();
 
@@ -137,6 +140,7 @@ public class WebGamePlayerActivity extends Activity {
         KeyPad.releaseAll(pad);
         controls.releaseAll();
         String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", "Make game smaller", "Make game larger",
+            adsOff ? "Ads: blocked (tap to allow)" : "Ads: allowed (tap to block)",
             topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Restart game", "Back to library"};
         new AlertDialog.Builder(this).setTitle(game.title).setItems(items, (d, w) -> {
             if (w == 0) chooseLayout();
@@ -147,12 +151,13 @@ public class WebGamePlayerActivity extends Activity {
                 applyViewport();
                 load();
             }
-            else if (w == 4) {
+            else if (w == 4) { adsOff = !adsOff; prefs.edit().putBoolean("adblock", adsOff).apply(); load(); }
+            else if (w == 5) {
                 topUp = !topUp;
                 if (!topUp) cache.save();
                 Toast.makeText(this, topUp ? "Files not yet saved will be fetched and kept. Play on to cover more of the game." : "Saved.", Toast.LENGTH_LONG).show();
             }
-            else if (w == 5) load();
+            else if (w == 6) load();
             else finish();
         }).show();
     }

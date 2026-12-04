@@ -44,6 +44,7 @@ public class FlashBrowserActivity extends Activity {
     Controls controls;
     View padView;
     boolean keysOn;
+    volatile boolean adsOff = true;
     final Handler ui = new Handler(Looper.getMainLooper());
     final ArrayList<FlashCatalog.Entry> entries = new ArrayList<>();
     final HashSet<String> seenUrl = new HashSet<>(), seenTitle = new HashSet<>();
@@ -146,6 +147,15 @@ public class FlashBrowserActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         uaStr = s.getUserAgentString();
         controls = new Controls(this, stage, web, "browser");
+        adsOff = getSharedPreferences("pocket", 0).getBoolean("adblock", true);
+        final TextView adsPill = controls.addPill("", null);
+        adsPill.setOnClickListener(v -> {
+            adsOff = !adsOff;
+            getSharedPreferences("pocket", 0).edit().putBoolean("adblock", adsOff).apply();
+            styleAds(adsPill);
+            web.reload();
+        });
+        styleAds(adsPill);
         final TextView keysPill = controls.addPill("Keys", null);
         keysPill.setOnClickListener(v -> {
             keysOn = !keysOn;
@@ -191,6 +201,7 @@ public class FlashBrowserActivity extends Activity {
                     try { if (r.getRequestHeaders() != null) seenHeaders.put(u.toString(), new java.util.HashMap<>(r.getRequestHeaders())); } catch (Throwable ignored) { }
                     note(u.toString(), "");
                 }
+                if (adsOff) { WebResourceResponse ad = AdBlock.intercept(u); if (ad != null) return ad; }
                 WebCache rc = rec;
                 if (rc != null) { WebResourceResponse x = rc.handle(r, uaStr, true); if (x != null) return x; }
                 return null;
@@ -198,6 +209,7 @@ public class FlashBrowserActivity extends Activity {
 
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String sch = r.getUrl().getScheme();
+                if (adsOff && AdBlock.blockedHost(r.getUrl().getHost())) return true;
                 return !("http".equals(sch) || "https".equals(sch));
             }
 
@@ -297,6 +309,15 @@ public class FlashBrowserActivity extends Activity {
                 Toast.makeText(this, "Saved “" + g.title + "”. Find it in your Flash library.", Toast.LENGTH_LONG).show();
             }).setNegativeButton("Discard", (dd, k) -> WebCache.deleteTree(rc.dir)).show();
         }).setNegativeButton("Discard", (d, w) -> WebCache.deleteTree(rc.dir)).show();
+    }
+
+    void styleAds(TextView t) {
+        t.setText(adsOff ? "Ads: Blocked" : "Ads: Allowed");
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(adsOff ? 0xCC35E8DA : 0x66000000);
+        g.setCornerRadius(dp(20));
+        t.setBackground(g);
+        t.setTextColor(adsOff ? 0xFF06121A : 0xFFFFFFFF);
     }
 
     void queueCollect(long delay) {
