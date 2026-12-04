@@ -57,7 +57,11 @@ public class FlashPlayerActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
-                return FlashWeb.HOST.equals(u.getHost()) ? FlashWeb.serve(FlashPlayerActivity.this, u) : null;
+                if (FlashWeb.HOST.equals(u.getHost())) return FlashWeb.serve(FlashPlayerActivity.this, u);
+                // The game is loaded under its original address so site-lock checks see the domain they expect.
+                if (game.swfUrl != null && FlashCatalog.normUrl(u.toString()).equals(FlashCatalog.normUrl(game.swfUrl)))
+                    return FlashWeb.serveGame(FlashPlayerActivity.this, game.id);
+                return null;
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
         });
@@ -87,7 +91,7 @@ public class FlashPlayerActivity extends Activity {
             String swfUrl = game.swfUrl == null ? "" : game.swfUrl;
             int k = swfUrl.lastIndexOf('/');
             String base = swfUrl.startsWith("http") && k > 8 ? swfUrl.substring(0, k + 1) : "";
-            String url = FlashWeb.BASE + "player.html?swf=" + URLEncoder.encode("/games/" + game.id + ".swf", "UTF-8")
+            String url = FlashWeb.BASE + "player.html?swf=" + URLEncoder.encode(swfUrl.startsWith("http") ? swfUrl : "/games/" + game.id + ".swf", "UTF-8")
                 + "&base=" + URLEncoder.encode(base, "UTF-8") + "&vars=" + URLEncoder.encode(game.vars == null ? "" : game.vars, "UTF-8");
             web.loadUrl(url);
         } catch (Exception e) {

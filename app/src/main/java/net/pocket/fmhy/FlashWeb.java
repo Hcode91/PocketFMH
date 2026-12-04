@@ -54,6 +54,15 @@ final class FlashWeb {
         return new WebResourceResponse(mime, "utf-8", code, reason, h, in);
     }
 
+    /** Serves a saved game's file in answer to a request for its original address. */
+    static WebResourceResponse serveGame(Context c, String id) {
+        File f = FlashLib.swf(c, id);
+        try {
+            if (f.exists()) return respond("application/x-shockwave-flash", 200, "OK", new FileInputStream(f));
+        } catch (IOException ignored) { }
+        return respond("text/plain", 404, "Not Found", new ByteArrayInputStream(new byte[0]));
+    }
+
     static WebResourceResponse serve(Context c, Uri uri) {
         String path = uri.getPath() == null ? "/" : uri.getPath();
         try {
