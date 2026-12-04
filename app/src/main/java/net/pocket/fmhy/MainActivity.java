@@ -57,6 +57,8 @@ public class MainActivity extends Activity {
         boolean cached = load();
         unsafe = Directory.readUnsafe(unsafeFile);
         applyFlags();
+        String wantTab = getIntent().getStringExtra("tab");
+        if (wantTab != null) tab = wantTab;
         render();
         boolean stale = cacheFile.exists() && System.currentTimeMillis() - cacheFile.lastModified() > 7L * 24 * 3600 * 1000;
         if (!cached || !unsafeFile.exists() || stale) sync();
@@ -224,6 +226,7 @@ public class MainActivity extends Activity {
         if (detail != null) detailBar();
         else if (tab.equals("Home")) homeHeader();
         else if (tab.equals("Discover") || tab.equals("Saved")) topArea();
+        else if (tab.equals("Library")) libHeader();
         else { View pad = new View(this); root.addView(pad, new LinearLayout.LayoutParams(1, ui.dp(12))); }
         rv = new RecyclerView(this);
         lm = new LinearLayoutManager(this);
@@ -354,8 +357,8 @@ public class MainActivity extends Activity {
     void nav() {
         LinearLayout nav = new LinearLayout(this);
         nav.setBackground(ui.shape(th.panel, 0, 0, 0));
-        String[] names = {"Home", "Discover", "Flash", "Saved", "Settings"};
-        int[] icons = {R.drawable.ic_home, R.drawable.ic_search, R.drawable.ic_bolt, R.drawable.ic_bookmark, R.drawable.ic_settings};
+        String[] names = {"Home", "Discover", "Flash", "Library", "Saved", "Settings"};
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_search, R.drawable.ic_bolt, R.drawable.ic_folder, R.drawable.ic_bookmark, R.drawable.ic_settings};
         for (int k = 0; k < names.length; k++) {
             final String n = names[k];
             boolean on = n.equals(tab);
@@ -366,7 +369,7 @@ public class MainActivity extends Activity {
             t.setPadding(0, ui.dp(10), 0, ui.dp(10));
             ImageView ic = ui.icon(icons[k], c, 24);
             t.addView(ic);
-            t.addView(ui.text(n, 12, c, on), lp(-2, -2, 0, 0, 2, 0, 0));
+            t.addView(ui.text(n, 11, c, on), lp(-2, -2, 0, 0, 2, 0, 0));
             nav.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
             t.setOnClickListener(v -> { tab = n; curCat = -1; curSec = -1; query = ""; detail = null; listState = null; render(); });
         }
@@ -386,6 +389,7 @@ public class MainActivity extends Activity {
         if (tab.equals("Home")) return homeRows();
         if (tab.equals("Settings")) return settingsRows();
         if (tab.equals("Flash")) return flashRows();
+        if (tab.equals("Library")) return libraryRows();
         return listRows();
     }
 
@@ -598,6 +602,17 @@ public class MainActivity extends Activity {
             a.click = () -> { themeName = n; prefs.edit().putString("theme", n).apply(); render(); };
             out.add(a);
         }
+        Row kl = row(KICKER);
+        kl.s1 = "OPENING LINKS";
+        out.add(kl);
+        String lm = prefs.getString("linkMode", "app");
+        for (String[] m : new String[][]{{"app", "In-app browser (catches downloads into your Library)"}, {"chrome", "Chrome Custom Tab"}}) {
+            Row a = row(ACTION);
+            a.s1 = (lm.equals(m[0]) ? "●  " : "○  ") + m[1];
+            a.click = () -> { prefs.edit().putString("linkMode", m[0]).apply(); rebuild(); };
+            out.add(a);
+        }
+        out.add(text("Library folder: " + Library.root(this).getPath()));
         Row k2 = row(KICKER);
         k2.s1 = "DIRECTORY";
         out.add(k2);
@@ -860,7 +875,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (adapter != null && tab.equals("Flash") && detail == null) rebuild();
+        if (adapter != null && (tab.equals("Flash") || tab.equals("Library")) && detail == null) { if (tab.equals("Library")) render(); else rebuild(); }
     }
 
     void gameMenu(FlashLib.Game g) {
@@ -880,6 +895,135 @@ public class MainActivity extends Activity {
         }).show();
     }
 
+    // ------------------------------------------------------------------ library
+
+    String libFolder = null;
+    final Handler dlTick = new Handler(Looper.getMainLooper());
+    String dlSig = "";
+
+    final Runnable dlPoll = new Runnable() {
+        @Override public void run() {
+            if (!tab.equals("Library") || detail != null || isFinishing()) return;
+            ArrayList<Library.Dl> a = Library.active(MainActivity.this);
+            StringBuilder sig = new StringBuilder();
+            for (Library.Dl d : a) sig.append(d.id).append(':').append(d.status).append(':').append(d.done).append(';');
+            if (!sig.toString().equals(dlSig)) { dlSig = sig.toString(); rebuild(); }
+            if (!a.isEmpty()) dlTick.postDelayed(this, 1000);
+        }
+    };
+
+    void libHeader() {
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.VERTICAL);
+        top.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(4));
+        top.addView(ui.text("Library", 26, th.fg, true));
+        top.addView(ui.text("Files you download in the app, sorted by where they came from.", 13, th.muted, false));
+        ArrayList<String> fs = Library.folders(this);
+        if (libFolder != null && !fs.contains(libFolder)) libFolder = null;
+        if (fs.size() > 1) {
+            HorizontalScrollView hs = new HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout cl = new LinearLayout(this);
+            hs.addView(cl);
+            cl.addView(chip("All", libFolder == null, () -> { libFolder = null; render(); }), lp(-2, -2, 0, 0, 0, 8, 0));
+            for (String f : fs) cl.addView(chip(f, f.equals(libFolder), () -> { libFolder = f; render(); }), lp(-2, -2, 0, 0, 0, 8, 0));
+            top.addView(hs, lp(-1, -2, 0, 0, 12, 0, 0));
+        }
+        root.addView(top);
+    }
+
+    Row fileKid(File f) {
+        Row k = row(CAT);
+        k.s1 = Library.base(f.getName());
+        k.s2 = Library.label(f) + " · " + Library.size(f.length()) + (libFolder == null ? " · " + f.getParentFile().getName() : "");
+        File t = Library.thumb(this, f);
+        k.s3 = t.exists() ? t.getPath() : "";
+        k.click = () -> Library.open(this, f);
+        k.click2 = () -> fileMenu(f);
+        return k;
+    }
+
+    ArrayList<Row> libraryRows() {
+        ArrayList<Row> out = new ArrayList<>();
+        ArrayList<Library.Dl> dls = Library.active(this);
+        if (!dls.isEmpty()) {
+            Row h = row(HEAD);
+            h.s1 = "Downloading";
+            out.add(h);
+            for (Library.Dl d : dls) {
+                Row r = row(ACTION);
+                r.s1 = d.line();
+                r.click = () -> {
+                    if (d.failed()) { Library.cancel(this, d.id); rebuild(); return; }
+                    new AlertDialog.Builder(this).setTitle(d.name).setMessage("Cancel this download?")
+                        .setPositiveButton("Cancel download", (x, w) -> { Library.cancel(this, d.id); rebuild(); })
+                        .setNegativeButton("Keep going", null).show();
+                };
+                out.add(r);
+            }
+            dlTick.removeCallbacks(dlPoll);
+            dlTick.postDelayed(dlPoll, 1000);
+        }
+        ArrayList<File> files = Library.files(this, libFolder);
+        if (files.isEmpty()) {
+            out.add(text(dls.isEmpty()
+                ? "Nothing here yet. Open any link from the directory, download a book, comic, video or song, and it's saved here under that link's category. Tap a file to read or play it right in the app."
+                : "Finished downloads will appear here."));
+            return out;
+        }
+        Row h = row(HEAD);
+        h.s1 = (libFolder == null ? "All files" : libFolder) + " (" + files.size() + ")";
+        out.add(h);
+        for (int i = 0; i < files.size(); i += 2) {
+            Row r = row(GAMES);
+            r.kids = new ArrayList<>();
+            r.kids.add(fileKid(files.get(i)));
+            if (i + 1 < files.size()) r.kids.add(fileKid(files.get(i + 1)));
+            out.add(r);
+        }
+        Library.ensureThumbs(this, files, () -> { if (tab.equals("Library") && detail == null) rebuildIfReady(); });
+        return out;
+    }
+
+    void fileMenu(File f) {
+        String[] items = {"Open", "Open with another app", "Share", "Rename", "Move to another folder", "Delete"};
+        new AlertDialog.Builder(this).setTitle(f.getName()).setItems(items, (d, w) -> {
+            switch (w) {
+                case 0: Library.open(this, f); break;
+                case 1: Library.openWith(this, f); break;
+                case 2: Library.share(this, f); break;
+                case 3:
+                    input("Rename", "Name", Library.base(f.getName()), "Save", s -> {
+                        if (s.isEmpty()) return;
+                        String e = Library.ext(f.getName());
+                        File to = Library.unique(f.getParentFile(), Library.clean(s) + (e.isEmpty() ? "" : "." + e));
+                        if (!f.renameTo(to)) Toast.makeText(this, "Could not rename", Toast.LENGTH_SHORT).show();
+                        render();
+                    });
+                    break;
+                case 4: {
+                    String[] cs = Library.categories();
+                    new AlertDialog.Builder(this).setTitle("Move to").setItems(cs, (x, k) -> {
+                        File to = Library.unique(Library.catDir(this, cs[k]), f.getName());
+                        if (!f.renameTo(to)) Toast.makeText(this, "Could not move", Toast.LENGTH_SHORT).show();
+                        render();
+                    }).show();
+                    break;
+                }
+                default:
+                    new AlertDialog.Builder(this).setTitle("Delete “" + f.getName() + "”?").setMessage("This removes the file from your phone.")
+                        .setPositiveButton("Delete", (x, k) -> { f.delete(); Library.thumb(this, f).delete(); render(); })
+                        .setNegativeButton("Cancel", null).show();
+            }
+        }).show();
+    }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        String t = i.getStringExtra("tab");
+        if (t != null) { tab = t; curCat = -1; curSec = -1; query = ""; detail = null; render(); }
+    }
+
     // ------------------------------------------------------------------ actions
 
     void toggle(Item i) {
@@ -892,14 +1036,22 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this)
                 .setTitle("FMHY flags this site")
                 .setMessage(i.warnReason + "\n\nOpen it anyway?")
-                .setPositiveButton("Open anyway", (d, w) -> open(url))
+                .setPositiveButton("Open anyway", (d, w) -> open(url, i.catName))
                 .setNegativeButton("Cancel", null)
                 .show();
-        } else open(url);
+        } else open(url, i.catName);
     }
 
-    /** Opens the link in a Chrome Custom Tab: it stays on top of this app and uses the browser's safe browsing. */
-    void open(String url) {
+    /** Opens a link in the app's own browser (which catches downloads into the Library) or, if chosen in Settings, a Chrome Custom Tab. */
+    void open(String url, String cat) {
+        if (!prefs.getString("linkMode", "app").equals("chrome")) {
+            startActivity(new Intent(this, BrowserActivity.class).putExtra("url", url).putExtra("cat", cat));
+            return;
+        }
+        openTab(url);
+    }
+
+    void openTab(String url) {
         try {
             CustomTabsIntent.Builder b = new CustomTabsIntent.Builder();
             b.setShowTitle(true);

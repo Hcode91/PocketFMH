@@ -42,6 +42,7 @@ public class FlashBrowserActivity extends Activity {
     TextView games;
     FrameLayout stage;
     Controls controls;
+    FitGame fit;
     View padView;
     boolean keysOn;
     volatile boolean adsOff = true;
@@ -147,6 +148,7 @@ public class FlashBrowserActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         uaStr = s.getUserAgentString();
         controls = new Controls(this, stage, web, "browser");
+        fit = new FitGame(this, web, controls, null);
         adsOff = getSharedPreferences("pocket", 0).getBoolean("adblock", true);
         final TextView adsPill = controls.addPill("", null);
         adsPill.setOnClickListener(v -> {
@@ -186,6 +188,11 @@ public class FlashBrowserActivity extends Activity {
             bootViaDocStart = true;
         }
 
+        web.setDownloadListener((url, ua, cd, mime, len) -> {
+            if (url == null || !url.startsWith("http")) { Toast.makeText(this, "Open this site from the directory to download this file", Toast.LENGTH_LONG).show(); return; }
+            String page = web.getUrl();
+            Library.prompt(this, Library.guessName(url, cd, mime), len, "Gaming / Emulation", (n, c) -> Library.enqueue(this, url, ua, page, mime, n, c));
+        });
         web.setOnScrollChangeListener((v, x, y, ox, oy) -> queueCollect(500));
         queueCollect(2500);
 
@@ -222,6 +229,7 @@ public class FlashBrowserActivity extends Activity {
             }
 
             @Override public void onPageFinished(WebView v, String url) {
+                if (fit != null) fit.pageFinished();
                 addr.setText(v.getTitle() == null || v.getTitle().isEmpty() ? url : v.getTitle());
                 for (int delay : new int[]{800, 2500, 6000, 12000}) v.postDelayed(() -> scan(), delay);
             }
@@ -467,6 +475,7 @@ public class FlashBrowserActivity extends Activity {
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        if (fit != null) fit.stop();
         WebCache rc = rec;
         rec = null;
         if (rc != null) WebCache.deleteTree(rc.dir);

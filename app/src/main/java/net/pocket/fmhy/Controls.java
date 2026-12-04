@@ -99,9 +99,12 @@ final class Controls {
         android.widget.LinearLayout.LayoutParams q2 = new android.widget.LinearLayout.LayoutParams(-2, dp(40));
         q2.rightMargin = dp(8);
         pills.addView(mousePill, q2);
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(act);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(pills);
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-        pl.setMargins(dp(60), dp(12), 0, 0);
-        over.addView(pills, pl);
+        pl.setMargins(dp(60), dp(12), dp(8), 0);
+        over.addView(hs, pl);
         root.addView(over, new FrameLayout.LayoutParams(-1, -1));
         applyMode(false);
     }

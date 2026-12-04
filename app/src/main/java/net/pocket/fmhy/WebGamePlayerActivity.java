@@ -31,6 +31,7 @@ public class WebGamePlayerActivity extends Activity {
     boolean adsOff = true;
     String ua = "";
     Controls controls;
+    FitGame fit;
     int vw;
     ScriptHandler vwHandler;
     boolean vwViaDocStart;
@@ -88,6 +89,7 @@ public class WebGamePlayerActivity extends Activity {
                 String sch = r.getUrl().getScheme();
                 return !("http".equals(sch) || "https".equals(sch));
             }
+            @Override public void onPageFinished(WebView v, String url) { if (fit != null) fit.pageFinished(); }
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
                 if (!vwViaDocStart) v.evaluateJavascript(vwScript, null);
             }
@@ -95,6 +97,7 @@ public class WebGamePlayerActivity extends Activity {
 
         adsOff = prefs.getBoolean("adblock", true);
         controls = new Controls(this, root, web, "w_" + game.id);
+        fit = new FitGame(this, web, controls, "game_" + game.id);
         buildPad();
 
         TextView menu = new TextView(this);
@@ -189,6 +192,7 @@ public class WebGamePlayerActivity extends Activity {
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override protected void onDestroy() {
+        if (fit != null) fit.stop();
         if (topUp && cache != null) cache.save();
         if (web != null) { web.loadUrl("about:blank"); web.destroy(); web = null; }
         super.onDestroy();

@@ -30,3 +30,16 @@ Limits: multiplayer or server-dependent games, logins, and files you never trigg
 
 Both players now have **KB** (full on-screen keyboard with sticky Shift/Ctrl/Alt) and **Mouse** (Off / Pad / Touch / Look) buttons at the top left. In Pad mode you drag a cursor, tap to click, hold then drag to drag, and two-finger tap to right-click. Touch mode puts the cursor under your finger. Look mode sends drag movement for aiming, with L and R buttons.
 Web games are laid out as a larger virtual screen and scaled to fit the phone; use **Make game smaller / larger** in the ⋮ menu to adjust.
+
+## Library: downloads, reader and player (v1.0)
+
+Links now open in the app's own browser (switchable to Chrome Custom Tabs in Settings). When you download something there, the app asks where to save it, defaulting to the category of the link you opened, and stores it in its Library folder (`Android/data/net.pocket.fmhy/files/Library/<category>`). Direct links to books, comics, video and music are caught even when the site doesn't mark them as downloads, and ⋮ › **Save video on this page** grabs direct video files.
+
+The **Library** tab shows downloads in progress and every saved file with a thumbnail, filterable by category. Files open inside the app:
+- **Reader:** PDF, CBZ/CBR/ZIP/RAR comics, pictures, EPUB books and text files. It has pinch zoom, scrolling or page-by-page mode, right-to-left for manga, themes and text size for books, and it remembers your place.
+- **Player:** MP4, MKV, WebM, MP3, FLAC and more, using Media3. It loads matching `.srt`/`.vtt` subtitles, queues the rest of the folder and remembers your position.
+- Anything else opens with another app. A `.swf` can be added to the Flash library.
+
+## Fit game
+
+The game browser and web player have a **Fit game** button. It finds the game on the page, blacks out the rest, and scales the game to fit the screen, with − / + to fine-tune. The setting is remembered per site.
