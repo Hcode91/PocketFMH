@@ -32,6 +32,7 @@ public class FlashBrowserActivity extends Activity {
     ProgressBar bar;
     /** url -> flashvars, newest last. */
     final LinkedHashMap<String, String> found = new LinkedHashMap<>();
+    final java.util.concurrent.ConcurrentHashMap<String, java.util.Map<String, String>> seenHeaders = new java.util.concurrent.ConcurrentHashMap<>();
     String ogImage = "", pageTitle = "";
     boolean bootViaDocStart;
     final int bg = 0xFF090C16, panel = 0xFF151A2C, accent = 0xFF35E8DA, fg = 0xFFFFFFFF, muted = 0xFFA3A9C2;
@@ -112,7 +113,10 @@ public class FlashBrowserActivity extends Activity {
                 Uri u = r.getUrl();
                 if (FlashWeb.HOST.equals(u.getHost())) return FlashWeb.serve(FlashBrowserActivity.this, u);
                 String path = u.getPath() == null ? "" : u.getPath().toLowerCase(Locale.ROOT);
-                if (path.endsWith(".swf")) note(u.toString(), "");
+                if (path.endsWith(".swf")) {
+                    try { if (r.getRequestHeaders() != null) seenHeaders.put(u.toString(), new java.util.HashMap<>(r.getRequestHeaders())); } catch (Throwable ignored) { }
+                    note(u.toString(), "");
+                }
                 return null;
             }
 
@@ -210,7 +214,7 @@ public class FlashBrowserActivity extends Activity {
         save.setEnabled(false);
         new Thread(() -> {
             try {
-                FlashLib.Game g = FlashLib.saveDownloaded(this, swfUrl, page, title, vars, ua, cookie, og, fshot);
+                FlashLib.Game g = FlashLib.saveDownloaded(this, swfUrl, page, title, vars, ua, cookie, og, fshot, seenHeaders.get(swfUrl));
                 runOnUiThread(() -> { save.setEnabled(true); save.setText("Saved ✓"); Toast.makeText(this, "Saved “" + g.title + "” to your Flash library", Toast.LENGTH_LONG).show(); });
             } catch (Exception e) {
                 runOnUiThread(() -> { save.setEnabled(true); save.setText("Save game"); Toast.makeText(this, "Could not save: " + e.getMessage(), Toast.LENGTH_LONG).show(); });

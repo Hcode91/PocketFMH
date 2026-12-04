@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.webkit.CookieManager;
 import android.provider.OpenableColumns;
 import android.database.Cursor;
 import java.io.*;
@@ -118,37 +119,76 @@ final class FlashLib {
 
     /** Downloads a SWF the way the page did (referer, cookies, user agent), checks it really is a SWF and adds it to the library. */
     static Game saveDownloaded(Context c, String swfUrl, String pageUrl, String title, String vars, String ua, String cookie, String thumbUrl, Bitmap shot) throws IOException {
+        return saveDownloaded(c, swfUrl, pageUrl, title, vars, ua, cookie, thumbUrl, shot, null);
+    }
+
+    private static String origin(String u) {
+        try { URL x = new URL(u); return x.getProtocol() + "://" + x.getHost() + (x.getPort() > 0 ? ":" + x.getPort() : ""); } catch (Exception e) { return ""; }
+    }
+
+    /** Tries the headers the page's own request used first, then common fallbacks, since many sites block hotlinking. */
+    private static void fetchSwf(String swfUrl, String pageUrl, String ua, Map<String, String> seen, File tmp) throws IOException {
+        ArrayList<Map<String, String>> tries = new ArrayList<>();
+        if (seen != null && !seen.isEmpty()) tries.add(seen);
+        if (pageUrl != null && !pageUrl.isEmpty()) {
+            Map<String, String> m = new HashMap<>(); m.put("Referer", pageUrl); m.put("Origin", origin(pageUrl)); tries.add(m);
+        }
+        Map<String, String> own = new HashMap<>(); own.put("Referer", origin(swfUrl) + "/"); tries.add(own);
+        tries.add(new HashMap<String, String>());
+        IOException last = null;
+        for (Map<String, String> hdrs : tries) {
+            try { fetchOnce(swfUrl, hdrs, ua, tmp); return; }
+            catch (IOException e) { last = e; if (tmp.exists()) tmp.delete(); }
+        }
+        throw last == null ? new IOException("Download failed") : last;
+    }
+
+    private static void fetchOnce(String swfUrl, Map<String, String> hdrs, String ua, File tmp) throws IOException {
+        String url = swfUrl;
+        for (int hop = 0; hop < 6; hop++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+            conn.setRequestProperty("User-Agent", ua == null || ua.isEmpty() ? "Mozilla/5.0 (Linux; Android 14) Mobile Safari/537.36" : ua);
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Accept-Language", "en-GB,en;q=0.9");
+            for (Map.Entry<String, String> e : hdrs.entrySet())
+                if (e.getValue() != null && !e.getValue().isEmpty() && !e.getKey().equalsIgnoreCase("Cookie") && !e.getKey().equalsIgnoreCase("Host")
+                    && !e.getKey().equalsIgnoreCase("Accept-Encoding") && !e.getKey().equalsIgnoreCase("Range") && !e.getKey().equalsIgnoreCase("User-Agent"))
+                    conn.setRequestProperty(e.getKey(), e.getValue());
+            try {
+                String ck = CookieManager.getInstance().getCookie(url);
+                if (ck != null && !ck.isEmpty()) conn.setRequestProperty("Cookie", ck);
+            } catch (Throwable ignored) { }
+            int code = conn.getResponseCode();
+            if (code >= 300 && code < 400 && conn.getHeaderField("Location") != null) {
+                url = new URL(new URL(url), conn.getHeaderField("Location")).toString();
+                conn.disconnect();
+                continue;
+            }
+            if (code != 200) { conn.disconnect(); throw new IOException("HTTP " + code); }
+            try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[16384];
+                long total = 0;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                    total += n;
+                    if (total > MAX_SWF) throw new IOException("File too large");
+                }
+            } finally { conn.disconnect(); }
+            if (!looksLikeSwf(tmp)) throw new IOException("That link is not a Flash file");
+            return;
+        }
+        throw new IOException("Too many redirects");
+    }
+
+    static Game saveDownloaded(Context c, String swfUrl, String pageUrl, String title, String vars, String ua, String cookie, String thumbUrl, Bitmap shot, Map<String, String> seen) throws IOException {
         String id = newId();
         File tmp = new File(dir(c), id + ".part");
         try {
-            String url = swfUrl;
-            for (int hop = 0; hop < 6; hop++) {
-                HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(30000);
-                conn.setRequestProperty("User-Agent", ua == null || ua.isEmpty() ? "Mozilla/5.0 (Linux; Android 14) FMHY-Pocket" : ua);
-                if (pageUrl != null && !pageUrl.isEmpty()) conn.setRequestProperty("Referer", pageUrl);
-                if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
-                int code = conn.getResponseCode();
-                if (code >= 300 && code < 400 && conn.getHeaderField("Location") != null) {
-                    url = new URL(new URL(url), conn.getHeaderField("Location")).toString();
-                    conn.disconnect();
-                    continue;
-                }
-                if (code != 200) { conn.disconnect(); throw new IOException("HTTP " + code); }
-                try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
-                    byte[] buf = new byte[16384];
-                    long total = 0;
-                    int n;
-                    while ((n = in.read(buf)) != -1) {
-                        out.write(buf, 0, n);
-                        total += n;
-                        if (total > MAX_SWF) throw new IOException("File too large");
-                    }
-                } finally { conn.disconnect(); }
-                break;
-            }
+            fetchSwf(swfUrl, pageUrl, ua, seen, tmp);
             if (!tmp.exists() || !looksLikeSwf(tmp)) throw new IOException("That link is not a Flash file");
             if (!tmp.renameTo(swf(c, id))) throw new IOException("Could not save file");
         } finally {
