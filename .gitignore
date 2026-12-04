@@ -1,0 +1,6 @@
+# Ruffle is downloaded from npm by the build workflow
+app/src/main/assets/ruffle/
+app/build/
+.gradle/
+build/
+local.properties

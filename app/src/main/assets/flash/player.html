@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#p{position:fixed;left:0;top:0;right:0;bottom:0}
+ruffle-player{width:100%;height:100%;display:block}
+#msg{color:#9aa4b5;font:15px sans-serif;position:fixed;top:45%;left:0;right:0;text-align:center}
+</style>
+<script>
+window.RufflePlayer = { config: { publicPath: "https://ruffle.local/", autoplay: "on", unmuteOverlay: "hidden", letterbox: "on", warnOnUnsupportedContent: false, contextMenu: "off", splashScreen: false } };
+</script>
+<script src="https://ruffle.local/ruffle.js"></script>
+</head>
+<body>
+<div id="msg">Loading…</div>
+<div id="p"></div>
+<script>
+window.addEventListener("load", function () {
+  var q = new URLSearchParams(location.search);
+  var msg = document.getElementById("msg");
+  try {
+    var ruffle = window.RufflePlayer.newest();
+    var player = ruffle.createPlayer();
+    document.getElementById("p").appendChild(player);
+    var opts = { url: q.get("swf") };
+    if (q.get("base")) opts.base = q.get("base");
+    if (q.get("vars")) opts.parameters = q.get("vars");
+    player.load(opts).then(function () { msg.remove(); }).catch(function (e) { msg.textContent = "Could not start this game: " + e; });
+    window.__player = player;
+    document.body.addEventListener("pointerdown", function () { try { player.focus(); } catch (e) {} });
+  } catch (e) {
+    msg.textContent = "Flash player failed to load: " + e;
+  }
+});
+</script>
+</body>
+</html>

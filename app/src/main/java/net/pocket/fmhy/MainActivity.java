@@ -354,9 +354,9 @@ public class MainActivity extends Activity {
     void nav() {
         LinearLayout nav = new LinearLayout(this);
         nav.setBackground(ui.shape(th.panel, 0, 0, 0));
-        String[] names = {"Home", "Discover", "Saved", "Settings"};
-        int[] icons = {R.drawable.ic_home, R.drawable.ic_search, R.drawable.ic_bookmark, R.drawable.ic_settings};
-        for (int k = 0; k < 4; k++) {
+        String[] names = {"Home", "Discover", "Flash", "Saved", "Settings"};
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_search, R.drawable.ic_bolt, R.drawable.ic_bookmark, R.drawable.ic_settings};
+        for (int k = 0; k < names.length; k++) {
             final String n = names[k];
             boolean on = n.equals(tab);
             int c = on ? th.accent : th.muted;
@@ -385,6 +385,7 @@ public class MainActivity extends Activity {
         if (detail != null) return detailRows();
         if (tab.equals("Home")) return homeRows();
         if (tab.equals("Settings")) return settingsRows();
+        if (tab.equals("Flash")) return flashRows();
         return listRows();
     }
 
@@ -702,6 +703,168 @@ public class MainActivity extends Activity {
             }
         }
         return out;
+    }
+
+    // ------------------------------------------------------------------ flash library
+
+    static final int REQ_SWF = 7;
+
+    ArrayList<Item> flashSites() {
+        ArrayList<Item> out = new ArrayList<>();
+        int ci = indexOfCat("Gaming / Emulation");
+        if (ci < 0) return out;
+        for (Sec s : cats.get(ci).secs) {
+            if (!s.name.equals("Browser Games")) continue;
+            for (Item i : s.items)
+                if (!i.note && i.blob().contains("flash") && !i.name.equals("Flash Tools") && i.url().startsWith("http")) out.add(i);
+        }
+        return out;
+    }
+
+    Row gameKid(FlashLib.Game g) {
+        Row k = row(CAT);
+        k.s1 = g.title;
+        k.s2 = g.played == 0 ? "New" : "Played " + ago(g.played);
+        File t = FlashLib.thumb(this, g.id);
+        k.s3 = t.exists() ? t.getPath() : "";
+        k.click = () -> play(g);
+        k.click2 = () -> gameMenu(g);
+        return k;
+    }
+
+    ArrayList<Row> flashRows() {
+        ArrayList<Row> out = new ArrayList<>();
+        Row t = row(TITLE);
+        t.s1 = "Flash Library";
+        t.n = 26;
+        out.add(t);
+        out.add(text("Games you saved from Flash sites, played offline with on-screen keys."));
+        Row imp = row(ACTION);
+        imp.s1 = "Import a .swf file";
+        imp.click = () -> pickSwf();
+        out.add(imp);
+        Row lnk = row(ACTION);
+        lnk.s1 = "Add from a .swf link";
+        lnk.click = () -> addFromLink();
+        out.add(lnk);
+        Row adr = row(ACTION);
+        adr.s1 = "Open a Flash site by address";
+        adr.click = () -> openAddress();
+        out.add(adr);
+        ArrayList<FlashLib.Game> games = FlashLib.load(this);
+        Collections.sort(games, (a, b) -> Long.compare(Math.max(b.played, b.added), Math.max(a.played, a.added)));
+        if (games.isEmpty()) {
+            out.add(text("No games yet. Open one of the Flash sites below, find a game and start it, then tap Save game when the button appears."));
+        } else {
+            Row h = row(HEAD);
+            h.s1 = "My games (" + games.size() + ")";
+            out.add(h);
+            for (int i = 0; i < games.size(); i += 2) {
+                Row r = row(GAMES);
+                r.kids = new ArrayList<>();
+                r.kids.add(gameKid(games.get(i)));
+                if (i + 1 < games.size()) r.kids.add(gameKid(games.get(i + 1)));
+                out.add(r);
+            }
+        }
+        ArrayList<Item> sites = flashSites();
+        if (!sites.isEmpty()) {
+            Row h = row(HEAD);
+            h.s1 = "Flash sites from FMHY";
+            out.add(h);
+            for (Item i : sites) {
+                Row r = row(LINKROW);
+                r.s1 = i.name;
+                r.s2 = i.desc.isEmpty() ? i.url() : i.desc;
+                r.click = () -> openFlashSite(i.url());
+                out.add(r);
+            }
+        }
+        return out;
+    }
+
+    void openFlashSite(String url) { startActivity(new Intent(this, FlashBrowserActivity.class).putExtra("url", url)); }
+    void play(FlashLib.Game g) { startActivity(new Intent(this, FlashPlayerActivity.class).putExtra("id", g.id)); }
+
+    interface TextCb { void got(String s); }
+
+    void input(String title, String hint, String initial, String ok, TextCb cb) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setHint(hint);
+        e.setText(initial);
+        e.setSelection(initial.length());
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), 0);
+        box.addView(e);
+        new AlertDialog.Builder(this).setTitle(title).setView(box)
+            .setPositiveButton(ok, (d, w) -> cb.got(e.getText().toString().trim()))
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    void openAddress() {
+        input("Open a Flash site", "https://…", "https://", "Open", s -> {
+            if (s.isEmpty() || s.equals("https://")) return;
+            openFlashSite(s.startsWith("http") ? s : "https://" + s);
+        });
+    }
+
+    void addFromLink() {
+        input("Add from a .swf link", "https://…/game.swf", "", "Download", s -> {
+            if (!s.startsWith("http")) { Toast.makeText(this, "Enter a full http(s) link", Toast.LENGTH_SHORT).show(); return; }
+            Toast.makeText(this, "Downloading…", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                try {
+                    FlashLib.Game g = FlashLib.saveDownloaded(this, s, "", null, "", "", "", "", null);
+                    runOnUiThread(() -> { Toast.makeText(this, "Saved “" + g.title + "”", Toast.LENGTH_LONG).show(); rebuildIfReady(); });
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, "Could not save: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            }).start();
+        });
+    }
+
+    void pickSwf() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, REQ_SWF);
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_SWF || res != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri u = data.getData();
+        new Thread(() -> {
+            try {
+                FlashLib.Game g = FlashLib.importFile(this, u);
+                runOnUiThread(() -> { Toast.makeText(this, "Imported “" + g.title + "”", Toast.LENGTH_LONG).show(); rebuildIfReady(); });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Could not import: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (adapter != null && tab.equals("Flash") && detail == null) rebuild();
+    }
+
+    void gameMenu(FlashLib.Game g) {
+        boolean hasPage = g.pageUrl != null && g.pageUrl.startsWith("http");
+        ArrayList<String> items = new ArrayList<>(Arrays.asList("Play", "Rename", "On-screen keys…"));
+        if (hasPage) items.add("Open source page");
+        items.add("Delete");
+        new AlertDialog.Builder(this).setTitle(g.title).setItems(items.toArray(new String[0]), (d, w) -> {
+            String it = items.get(w);
+            if (it.equals("Play")) play(g);
+            else if (it.equals("Rename")) input("Rename game", "Name", g.title, "Save", s -> { if (!s.isEmpty()) { g.title = s; FlashLib.update(this, g); rebuildIfReady(); } });
+            else if (it.equals("On-screen keys…")) new AlertDialog.Builder(this).setTitle("On-screen keys")
+                .setSingleChoiceItems(KeyPad.NAMES, KeyPad.index(g.layout), (dd, k) -> { g.layout = KeyPad.IDS[k]; FlashLib.update(this, g); dd.dismiss(); }).show();
+            else if (it.equals("Open source page")) openFlashSite(g.pageUrl);
+            else new AlertDialog.Builder(this).setTitle("Delete “" + g.title + "”?").setMessage("This removes the saved game from your phone.")
+                .setPositiveButton("Delete", (dd, k) -> { FlashLib.delete(this, g); rebuildIfReady(); }).setNegativeButton("Cancel", null).show();
+        }).show();
     }
 
     // ------------------------------------------------------------------ actions

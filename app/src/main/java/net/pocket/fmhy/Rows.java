@@ -1,5 +1,7 @@
 package net.pocket.fmhy;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.text.SpannableString;
@@ -16,7 +18,7 @@ import java.util.*;
 /** Row models and the RecyclerView adapter that draws every screen. */
 final class Rows {
     static final int TITLE = 0, TEXT = 1, KICKER = 2, GROUP = 3, NOTE = 4, HEAD = 5, HEADLINE = 6, SEARCHBAR = 7, HERO = 8, CATPAIR = 9,
-        TILES = 10, CAT = 11, ITEM = 12, ACTION = 13, DHERO = 14, DTITLE = 15, WARN = 16, BUTTONS = 17, INFO = 18, LINKROW = 19, SPACE = 20;
+        TILES = 10, CAT = 11, ITEM = 12, ACTION = 13, DHERO = 14, DTITLE = 15, WARN = 16, BUTTONS = 17, INFO = 18, LINKROW = 19, SPACE = 20, GAMES = 21;
 
     static final class Row {
         final int type;
@@ -248,6 +250,36 @@ final class Rows {
                     c.addView(u.icon(R.drawable.ic_open, t.muted, 20));
                     root = c; h = new H(root); h.v[0] = a; h.v[1] = b; break;
                 }
+                case GAMES: {
+                    LinearLayout l = new LinearLayout(u.cx);
+                    FrameLayout[] frames = new FrameLayout[2];
+                    LinearLayout[] cards = new LinearLayout[2];
+                    ImageView[] imgs = new ImageView[2];
+                    TextView[] letters = new TextView[2], titles = new TextView[2], subs = new TextView[2];
+                    for (int i = 0; i < 2; i++) {
+                        LinearLayout c = card(t.panel, t.stroke, 1, 16, false);
+                        c.setPadding(u.dp(8), u.dp(8), u.dp(8), u.dp(10));
+                        FrameLayout fr = new FrameLayout(u.cx);
+                        fr.setClipToOutline(true);
+                        ImageView img = new ImageView(u.cx);
+                        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        TextView letter = u.text("", 36, t.fg, true);
+                        letter.setGravity(Gravity.CENTER);
+                        fr.addView(img, new FrameLayout.LayoutParams(-1, -1));
+                        fr.addView(letter, new FrameLayout.LayoutParams(-1, -1));
+                        c.addView(fr, lp(-1, u.dp(104), 0, 0, 0, 0, 0));
+                        TextView ti = u.text("", 14, t.fg, true), su = u.text("", 12, t.muted, false);
+                        ti.setSingleLine(true); ti.setEllipsize(TextUtils.TruncateAt.END);
+                        su.setSingleLine(true);
+                        c.addView(ti, lp(-2, -2, 0, 2, 8, 2, 0));
+                        c.addView(su, lp(-2, -2, 0, 2, 2, 2, 0));
+                        l.addView(c, lp(0, -2, 1, i == 0 ? 0 : 5, 0, i == 0 ? 5 : 0, 0));
+                        cards[i] = c; frames[i] = fr; imgs[i] = img; letters[i] = letter; titles[i] = ti; subs[i] = su;
+                    }
+                    root = l; h = new H(root);
+                    for (int i = 0; i < 2; i++) { h.v[i * 5] = cards[i]; h.v[i * 5 + 1] = imgs[i]; h.v[i * 5 + 2] = letters[i]; h.v[i * 5 + 3] = titles[i]; h.v[i * 5 + 4] = subs[i]; h.v[10 + i] = frames[i]; }
+                    break;
+                }
                 default: { View v = new View(u.cx); root = v; h = new H(root); gap = 0; break; }
             }
             RecyclerView.LayoutParams p = new RecyclerView.LayoutParams(-1, type == DHERO ? u.dp(150) : -2);
@@ -413,6 +445,28 @@ final class Rows {
                     break;
                 }
                 case LINKROW: ((TextView) h.v[0]).setText(r.s1); ((TextView) h.v[1]).setText(r.s2); root.setOnClickListener(x -> r.click.run()); break;
+                case GAMES: {
+                    for (int i = 0; i < 2; i++) {
+                        View card = h.v[i * 5];
+                        if (r.kids == null || i >= r.kids.size()) { card.setVisibility(View.INVISIBLE); card.setOnClickListener(null); card.setOnLongClickListener(null); continue; }
+                        Row k = r.kids.get(i);
+                        card.setVisibility(View.VISIBLE);
+                        Bitmap bmp = k.s3.isEmpty() ? null : BitmapFactory.decodeFile(k.s3);
+                        int tint = Ui.tint(k.s1);
+                        ImageView img = (ImageView) h.v[i * 5 + 1];
+                        TextView letter = (TextView) h.v[i * 5 + 2];
+                        FrameLayout fr = (FrameLayout) h.v[10 + i];
+                        fr.setBackground(u.shape(Ui.alpha(tint, 0x33), 0, 12, 0));
+                        img.setImageBitmap(bmp);
+                        letter.setText(bmp == null ? Ui.letter(k.s1) : "");
+                        letter.setTextColor(tint);
+                        ((TextView) h.v[i * 5 + 3]).setText(k.s1);
+                        ((TextView) h.v[i * 5 + 4]).setText(k.s2);
+                        card.setOnClickListener(x -> k.click.run());
+                        card.setOnLongClickListener(x -> { k.click2.run(); return true; });
+                    }
+                    break;
+                }
                 default: {
                     ViewGroup.LayoutParams p = root.getLayoutParams();
                     p.height = u.dp(r.n);
