@@ -44,7 +44,9 @@ final class Directory {
 
     static final class Item {
         String name = "", desc = "", group = "", catName = "", secName = "";
-        boolean starred, note;
+        boolean starred, note, isNew;
+        int warn;               // 0 none, 1 listed as unsafe, 2 listed as not recommended
+        String warnReason = "";
         ArrayList<Link> links = new ArrayList<>();
         private String blob;
         String url() { return links.isEmpty() ? "" : links.get(0).url; }
@@ -66,6 +68,25 @@ final class Directory {
         final ArrayList<Sec> secs = new ArrayList<>();
         Cat(String name, String kind) { this.name = name; this.kind = kind; }
         int count() { int n = 0; for (Sec s : secs) n += s.count; return n; }
+    }
+
+    private static final HashMap<String, String> ICONS = new HashMap<>();
+    static {
+        String[][] a = {{"Adblocking / Privacy", "\uD83D\uDEE1\uFE0F"}, {"Artificial Intelligence", "\uD83E\uDD16"}, {"Movies / TV / Anime", "\uD83C\uDFAC"},
+            {"Music / Podcasts / Radio", "\uD83C\uDFB5"}, {"Gaming / Emulation", "\uD83C\uDFAE"}, {"Books / Comics / Manga", "\uD83D\uDCDA"},
+            {"Downloading", "\u2B07\uFE0F"}, {"Torrenting", "\uD83E\uDDF2"}, {"Educational", "\uD83C\uDF93"}, {"Android / iOS", "\uD83D\uDCF1"},
+            {"Linux / macOS", "\uD83D\uDC27"}, {"Non-English", "\uD83C\uDF0D"}, {"Miscellaneous", "\u2728"}, {"System Tools", "\uD83D\uDDA5\uFE0F"},
+            {"File Tools", "\uD83D\uDCC1"}, {"Internet Tools", "\uD83C\uDF10"}, {"Social Media Tools", "\uD83D\uDCAC"}, {"Text Tools", "\uD83D\uDCDD"},
+            {"Gaming Tools", "\uD83D\uDD79\uFE0F"}, {"Image Tools", "\uD83D\uDDBC\uFE0F"}, {"Video Tools", "\uD83D\uDCF9"}, {"Developer Tools", "\uD83D\uDEE0\uFE0F"},
+            {"Storage", "\uD83D\uDCBE"}};
+        for (String[] x : a) ICONS.put(x[0], x[1]);
+    }
+    static String icon(String catName) { String i = ICONS.get(catName); return i == null ? "\uD83D\uDD17" : i; }
+
+    static HashSet<String> urls(List<Cat> cats) {
+        HashSet<String> h = new HashSet<>();
+        for (Cat c : cats) for (Sec s : c.secs) for (Item i : s.items) if (!i.note) h.add(i.url());
+        return h;
     }
 
     static int total(List<Cat> cats) { int n = 0; for (Cat c : cats) n += c.count(); return n; }
@@ -294,5 +315,111 @@ final class Directory {
             }
         }
         return cats;
+    }
+
+    // ---------------------------------------------------------------- unsafe list
+
+    static String norm(String s) { return s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", ""); }
+
+    static String hostCore(String url) {
+        try {
+            String h = new URL(url).getHost().toLowerCase(Locale.ROOT);
+            if (h.startsWith("www.")) h = h.substring(4);
+            String[] p = h.split("\\.");
+            if (p.length < 2) return norm(h);
+            String sld = p[p.length - 2];
+            if (p.length >= 3 && p[p.length - 1].length() == 2 && (sld.equals("co") || sld.equals("com") || sld.equals("org") || sld.equals("net") || sld.equals("ac") || sld.equals("gov")))
+                sld = p[p.length - 3];
+            return norm(sld);
+        } catch (Exception e) { return ""; }
+    }
+
+    /** Parses FMHY's Unsafe Sites page into name-key -> {level, reason, display name}. */
+    static LinkedHashMap<String, String[]> fetchUnsafe() throws IOException {
+        String md = download(BASE + "unsafe.md");
+        LinkedHashMap<String, String[]> map = new LinkedHashMap<>();
+        int level = 1;
+        for (String line : md.split("\n")) {
+            if (line.startsWith("### ")) { level = line.toLowerCase(Locale.ROOT).contains("not recommended") ? 2 : 1; continue; }
+            if (!line.startsWith("* ")) continue;
+            String b = line.substring(2).trim().replaceFirst("^(?:\uD83C\uDF10|[\u2B50\uFE0F\\s])+", "");
+            if (NOTE.matcher(b).matches()) continue;
+            int k = b.indexOf(" - ");
+            String namePart = k < 0 ? b : b.substring(0, k);
+            if (LINK.matcher(namePart).find()) continue;
+            String reason = k < 0 ? "" : plain(b.substring(k + 3));
+            if (reason.length() > 160) reason = reason.substring(0, 160);
+            namePart = clean(namePart).replaceAll("\\s*\\([^)]*\\)", "");
+            for (String n : namePart.split(" / ")) {
+                String key = norm(n);
+                if (key.length() >= 3 && !map.containsKey(key)) map.put(key, new String[]{String.valueOf(level), reason, n.trim()});
+            }
+        }
+        if (map.size() < 10) throw new IOException("Unrecognised unsafe list");
+        return map;
+    }
+
+    static void writeUnsafe(Map<String, String[]> map, File file) throws IOException {
+        try (Writer w = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), "UTF-8"))) {
+            for (Map.Entry<String, String[]> e : map.entrySet())
+                w.write(f(e.getKey()) + "\t" + e.getValue()[0] + "\t" + f(e.getValue()[1]) + "\t" + f(e.getValue()[2]) + "\n");
+        }
+    }
+
+    static LinkedHashMap<String, String[]> readUnsafe(File file) {
+        LinkedHashMap<String, String[]> map = new LinkedHashMap<>();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] p = line.split("\t", -1);
+                if (p.length >= 4) map.put(p[0], new String[]{p[1], p[2], p[3]});
+            }
+        } catch (Exception ignored) { }
+        return map;
+    }
+
+    /** Flags items whose name (or site name) is on FMHY's unsafe / not-recommended list. */
+    static void applyUnsafe(List<Cat> cats, Map<String, String[]> map) {
+        for (Cat c : cats) for (Sec s : c.secs) for (Item i : s.items) {
+            i.warn = 0; i.warnReason = "";
+            if (i.note || map.isEmpty()) continue;
+            String[] w = map.get(norm(i.name));
+            if (w == null && !i.links.isEmpty()) w = map.get(hostCore(i.url()));
+            if (w != null) { i.warn = Integer.parseInt(w[0]); i.warnReason = w[2] + (w[1].isEmpty() ? "" : " - " + w[1]); }
+        }
+    }
+
+    // ---------------------------------------------------------------- link check
+
+    /** Returns "ok", "blocked" (site refuses bots, probably fine), "dead", "error" (server error) or "skip". */
+    static String check(String url) {
+        if (!url.startsWith("https://")) return "skip";
+        String result = "dead";
+        for (String method : new String[]{"HEAD", "GET"}) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setRequestMethod(method);
+                c.setInstanceFollowRedirects(true);
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) FMHY-Pocket/0.3");
+                c.setRequestProperty("Accept", "*/*");
+                int code = c.getResponseCode();
+                if (code >= 200 && code < 400) return "ok";
+                if (code == 401 || code == 403 || code == 429) result = "blocked";
+                else if (code == 404 || code == 410) result = "dead";
+                else if (code >= 500) result = "error";
+                else result = "dead";
+                if (method.equals("HEAD") && (code == 403 || code == 404 || code == 405 || code == 501)) continue;
+                return result;
+            } catch (IOException e) {
+                result = "dead";
+                break;
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        return result;
     }
 }

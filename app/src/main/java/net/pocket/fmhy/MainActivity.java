@@ -1,46 +1,68 @@
 package net.pocket.fmhy;
 
+import static net.pocket.fmhy.Rows.*;
+
 import android.app.*;
 import android.content.*;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.*;
-import android.text.*;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.*;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import androidx.browser.customtabs.CustomTabColorSchemeParams;
+import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import java.io.File;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.pocket.fmhy.Directory.*;
 
 public class MainActivity extends Activity {
-    static final int PAGE = 80;
-
-    int bg, panel, fg, muted, accent;
-    String theme = "Neon", tab = "Home", query = "", status = "Starter directory";
-    int curCat = -1, curSec = -1, shown = PAGE;
-    LinearLayout root, body, results;
-    SharedPreferences prefs;
+    Ui ui;
+    Ui.Theme th;
+    String themeName = "Neon", tab = "Home", query = "", status = "Starter directory", checkProgress = "";
+    int curCat = -1, curSec = -1, chipsX = 0;
+    Item detail;
+    boolean picksOnly, hideUnsafe, focusSearch, syncing;
     ArrayList<Cat> cats = new ArrayList<>();
-    Set<String> saved = new HashSet<>();
-    boolean syncing = false;
-    File cacheFile;
+    Set<String> saved = new HashSet<>(), newUrls = new HashSet<>();
+    LinkedHashMap<String, String[]> unsafe = new LinkedHashMap<>();
+    SharedPreferences prefs, checks;
+    File cacheFile, unsafeFile;
+    LinearLayout root;
+    RecyclerView rv;
+    LinearLayoutManager lm;
+    Rows.Adapter adapter;
+    EditText searchField;
+    HorizontalScrollView chipScroll;
+    Parcelable listState, pendingRestore;
 
-    int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
-    int color(String c) { return Color.parseColor(c); }
+    // ------------------------------------------------------------------ lifecycle & data
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("pocket", 0);
+        checks = getSharedPreferences("checks", 0);
         cacheFile = new File(getFilesDir(), "index2.txt");
-        theme = prefs.getString("theme", "Neon");
+        unsafeFile = new File(getFilesDir(), "unsafe.txt");
+        themeName = prefs.getString("theme", "Neon");
         saved = new HashSet<>(prefs.getStringSet("saved", new HashSet<>()));
+        newUrls = new HashSet<>(prefs.getStringSet("newUrls", new HashSet<>()));
         seed();
         boolean cached = load();
+        unsafe = Directory.readUnsafe(unsafeFile);
+        applyFlags();
         render();
-        if (!cached) sync();
+        boolean stale = cacheFile.exists() && System.currentTimeMillis() - cacheFile.lastModified() > 7L * 24 * 3600 * 1000;
+        if (!cached || !unsafeFile.exists() || stale) sync();
     }
+
+    boolean isSeed() { return cats.size() == 1 && cats.get(0).name.equals("Starter picks"); }
 
     void seed() {
         Cat c = new Cat("Starter picks", "");
@@ -76,227 +98,435 @@ public class MainActivity extends Activity {
         }
     }
 
+    void applyFlags() {
+        Directory.applyUnsafe(cats, unsafe);
+        for (Cat c : cats) for (Sec s : c.secs) for (Item i : s.items) i.isNew = !i.note && newUrls.contains(i.url());
+    }
+
     void sync() {
         if (syncing) return;
         syncing = true;
         status = "Updating directory…";
-        render();
+        rebuildIfReady();
+        final ArrayList<Cat> old = cats;
+        final boolean oldReal = !isSeed();
         new Thread(() -> {
             try {
                 ArrayList<Cat> list = Directory.fetch();
                 Directory.write(list, cacheFile);
-                prefs.edit().remove("data").apply();
+                LinkedHashMap<String, String[]> u = null;
+                try { u = Directory.fetchUnsafe(); Directory.writeUnsafe(u, unsafeFile); } catch (Exception ignored) { }
+                LinkedHashSet<String> added = new LinkedHashSet<>();
+                if (oldReal) {
+                    HashSet<String> before = Directory.urls(old);
+                    for (Cat c : list) for (Sec s : c.secs) for (Item i : s.items)
+                        if (!i.note && !before.contains(i.url()) && added.size() < 300) added.add(i.url());
+                }
+                final LinkedHashMap<String, String[]> fu = u;
                 runOnUiThread(() -> {
                     cats = list;
-                    curCat = -1; curSec = -1; shown = PAGE;
+                    if (fu != null) unsafe = fu;
+                    long now = System.currentTimeMillis();
+                    if (!added.isEmpty()) {
+                        newUrls = new HashSet<>(added);
+                        prefs.edit().putStringSet("newUrls", new HashSet<>(added)).putLong("newTs", now).apply();
+                    } else if (now - prefs.getLong("newTs", 0) > 14L * 24 * 3600 * 1000) {
+                        newUrls = new HashSet<>();
+                        prefs.edit().remove("newUrls").apply();
+                    }
+                    applyFlags();
+                    curCat = -1; curSec = -1; detail = null;
                     syncing = false;
                     status = "Updated just now";
+                    prefs.edit().remove("data").apply();
                     render();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     syncing = false;
                     status = "Update failed • using saved directory";
-                    render();
+                    rebuildIfReady();
                 });
             }
         }).start();
     }
 
-    // ------------------------------------------------------------------ ui helpers
-
-    void palette() {
-        boolean light = theme.equals("Light");
-        bg = color(light ? "#F1F5F9" : "#10131C");
-        panel = color(light ? "#FFFFFF" : "#202433");
-        fg = color(light ? "#172136" : "#F5F6FF");
-        muted = color(light ? "#526174" : "#ADB5CA");
-        accent = color(light ? "#087E65" : theme.equals("Terminal") ? "#65FF88" : "#35E8DA");
-    }
-
-    GradientDrawable shape(int c, int r) { GradientDrawable d = new GradientDrawable(); d.setColor(c); d.setCornerRadius(dp(r)); return d; }
-    LinearLayout col() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
-    LinearLayout row() { LinearLayout l = new LinearLayout(this); l.setGravity(Gravity.CENTER_VERTICAL); return l; }
-    TextView text(String s, int size, int c) { TextView t = new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(c); return t; }
-    TextView title(String s, int size) { TextView t = text(s, size, fg); t.setTypeface(null, Typeface.BOLD); return t; }
-    void pad(View v, int p) { v.setPadding(dp(p), dp(p), dp(p), dp(p)); }
-    void space(LinearLayout l, int n) { l.addView(new View(this), new LinearLayout.LayoutParams(1, dp(n))); }
-    void card(LinearLayout l, View v) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.bottomMargin = dp(10);
-        l.addView(v, p);
-        v.setBackground(shape(panel, 16));
-        pad(v, 14);
-    }
-    TextView action(String s, Runnable r) { TextView t = text(s, 15, accent); pad(t, 12); t.setOnClickListener(v -> r.run()); return t; }
-    TextView heading(LinearLayout l, String s, int c) {
-        TextView t = text(s, 13, c);
-        t.setTypeface(null, Typeface.BOLD);
-        t.setPadding(dp(2), dp(8), 0, dp(8));
-        l.addView(t);
-        return t;
-    }
-
     // ------------------------------------------------------------------ navigation
 
+    Cat catObj() { return tab.equals("Discover") && curCat >= 0 && curCat < cats.size() ? cats.get(curCat) : null; }
+    Sec secObj() { Cat c = catObj(); return c != null && curSec >= 0 && curSec < c.secs.size() ? c.secs.get(curSec) : null; }
+
     void go(int cat, int sec) {
-        curCat = cat; curSec = sec; query = ""; shown = PAGE;
-        tab = "Discover";
+        curCat = cat; curSec = sec; query = ""; tab = "Discover"; detail = null;
+        render();
+    }
+
+    void backOne() {
+        if (!query.isEmpty()) query = "";
+        else if (curSec >= 0) curSec = -1;
+        else curCat = -1;
+        render();
+    }
+
+    void openDetail(Item i) {
+        if (detail == null && lm != null) listState = lm.onSaveInstanceState();
+        detail = i;
+        render();
+    }
+
+    void closeDetail() {
+        detail = null;
+        pendingRestore = listState;
+        listState = null;
         render();
     }
 
     @Override public void onBackPressed() {
-        if (tab.equals("Discover") && (!query.isEmpty() || curCat >= 0)) {
-            if (!query.isEmpty()) query = "";
-            else if (curSec >= 0) curSec = -1;
-            else curCat = -1;
-            shown = PAGE;
-            render();
-        } else super.onBackPressed();
+        if (detail != null) closeDetail();
+        else if (tab.equals("Discover") && (!query.isEmpty() || curCat >= 0)) backOne();
+        else super.onBackPressed();
     }
 
-    // ------------------------------------------------------------------ screens
+    // ------------------------------------------------------------------ chrome
+
+    ImageView iconButton(int res, int color, Runnable r) {
+        ImageView v = ui.icon(res, color, 24);
+        v.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
+        v.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
+        v.setOnClickListener(x -> r.run());
+        return v;
+    }
+
+    LinearLayout.LayoutParams lp(int w, int h, float weight, int l, int t, int r, int b) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h, weight);
+        p.setMargins(ui.dp(l), ui.dp(t), ui.dp(r), ui.dp(b));
+        return p;
+    }
+
+    TextView chip(String s, boolean on, Runnable r) {
+        TextView v = ui.text(s, 13, on ? th.accent : th.fg, true);
+        v.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(8));
+        v.setBackground(on ? ui.shape(Ui.alpha(th.accent, 0x26), th.accent, 18, 1) : ui.shape(th.panel2, th.stroke, 18, 1));
+        v.setOnClickListener(x -> r.run());
+        return v;
+    }
 
     void render() {
-        palette();
-        getWindow().setStatusBarColor(bg);
-        getWindow().setNavigationBarColor(bg);
-        root = col();
-        root.setBackgroundColor(bg);
+        th = Ui.theme(themeName);
+        ui = new Ui(this, th);
+        getWindow().setStatusBarColor(th.bg0);
+        getWindow().setNavigationBarColor(th.bg1);
+        searchField = null;
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(ui.background());
         setContentView(root);
-        LinearLayout header = row();
-        pad(header, 16);
-        header.addView(title("◈  FMHY Pocket", 22), new LinearLayout.LayoutParams(0, -2, 1));
-        header.addView(action("↻", () -> sync()));
-        root.addView(header);
-        ScrollView scroll = new ScrollView(this);
-        body = col();
-        pad(body, 16);
-        scroll.addView(body);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (tab.equals("Home")) home();
-        else if (tab.equals("Settings")) settings();
-        else browse();
-        LinearLayout nav = row();
-        nav.setBackground(shape(panel, 0));
-        for (String n : new String[]{"Home", "Discover", "Saved", "Settings"}) {
-            TextView t = text(n, 13, n.equals(tab) ? accent : muted);
-            t.setGravity(Gravity.CENTER);
-            pad(t, 14);
+        if (detail != null) detailBar();
+        else if (tab.equals("Home")) homeHeader();
+        else if (tab.equals("Discover") || tab.equals("Saved")) topArea();
+        else { View pad = new View(this); root.addView(pad, new LinearLayout.LayoutParams(1, ui.dp(12))); }
+        rv = new RecyclerView(this);
+        lm = new LinearLayoutManager(this);
+        rv.setLayoutManager(lm);
+        rv.setClipToPadding(false);
+        rv.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(16));
+        adapter = new Rows.Adapter(ui);
+        rv.setAdapter(adapter);
+        root.addView(rv, new LinearLayout.LayoutParams(-1, 0, 1));
+        rebuild();
+        if (pendingRestore != null) { lm.onRestoreInstanceState(pendingRestore); pendingRestore = null; }
+        nav();
+        if (focusSearch && searchField != null) {
+            focusSearch = false;
+            final EditText e = searchField;
+            e.requestFocus();
+            e.post(() -> { InputMethodManager m = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE); if (m != null) m.showSoftInput(e, 0); });
+        }
+    }
+
+    void homeHeader() {
+        LinearLayout h = new LinearLayout(this);
+        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setPadding(ui.dp(16), ui.dp(14), ui.dp(8), ui.dp(4));
+        LinearLayout logo = new LinearLayout(this);
+        logo.setGravity(Gravity.CENTER);
+        logo.setBackground(ui.shape(th.panel2, th.accent, 12, 1.5f));
+        ImageView l = ui.icon(R.drawable.ic_link, th.accent, 22);
+        l.setRotation(-45);
+        logo.addView(l);
+        h.addView(logo, lp(ui.dp(40), ui.dp(40), 0, 0, 0, 12, 0));
+        h.addView(ui.text("FMHY Pocket", 20, th.fg, true), lp(0, -2, 1, 0, 0, 0, 0));
+        h.addView(iconButton(R.drawable.ic_refresh, th.muted, () -> sync()));
+        root.addView(h);
+    }
+
+    void detailBar() {
+        LinearLayout h = new LinearLayout(this);
+        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(4));
+        h.addView(iconButton(R.drawable.ic_arrow_back, th.fg, () -> closeDetail()));
+        h.addView(new View(this), lp(0, 1, 1, 0, 0, 0, 0));
+        h.addView(iconButton(R.drawable.ic_share, th.fg, () -> shareItem(detail)));
+        root.addView(h);
+    }
+
+    void topArea() {
+        boolean disc = tab.equals("Discover");
+        Cat c = catObj();
+        Sec s = secObj();
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.VERTICAL);
+        top.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(4));
+        LinearLayout tr = new LinearLayout(this);
+        tr.setGravity(Gravity.CENTER_VERTICAL);
+        if (disc && c != null) tr.addView(iconButton(R.drawable.ic_arrow_back, th.fg, () -> backOne()), lp(ui.dp(40), ui.dp(40), 0, -8, 0, 4, 0));
+        LinearLayout tc = new LinearLayout(this);
+        tc.setOrientation(LinearLayout.VERTICAL);
+        String title = !disc ? "Saved" : s != null ? s.name : c != null ? c.name : "Discover";
+        String sub = !disc ? "Your bookmarked resources." : s != null ? c.name : c != null ? c.secs.size() + " sections" : "Explore resources by category, filter and find exactly what you need.";
+        tc.addView(ui.text(title, 26, th.fg, true));
+        tc.addView(ui.text(sub, 13, th.muted, false));
+        tr.addView(tc, lp(0, -2, 1, 0, 0, 0, 0));
+        top.addView(tr);
+
+        LinearLayout pill = new LinearLayout(this);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackground(ui.shape(th.panel, Ui.alpha(th.accent, 0x99), 26, 1.2f));
+        pill.setPadding(ui.dp(16), 0, ui.dp(6), 0);
+        pill.addView(ui.icon(R.drawable.ic_search, th.accent, 20));
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setTextSize(15);
+        e.setTextColor(th.fg);
+        e.setHintTextColor(th.muted);
+        e.setBackground(null);
+        e.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        e.setHint(!disc ? "Search saved…" : s != null ? "Search in " + s.name + "…" : c != null ? "Search in " + c.name + "…" : "Search the free internet");
+        e.setText(query);
+        e.setSelection(query.length());
+        pill.addView(e, lp(0, ui.dp(50), 1, 10, 0, 0, 0));
+        ImageView clear = iconButton(R.drawable.ic_close, th.muted, () -> e.setText(""));
+        clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+        pill.addView(clear);
+        e.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence x, int a, int b, int d) { }
+            public void onTextChanged(CharSequence x, int a, int b, int d) {
+                query = x.toString();
+                clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+                rebuild();
+                if (rv != null) rv.scrollToPosition(0);
+            }
+            public void afterTextChanged(Editable x) { }
+        });
+        searchField = e;
+        top.addView(pill, lp(-1, -2, 0, 0, 12, 0, 0));
+
+        if (disc) {
+            chipScroll = new HorizontalScrollView(this);
+            chipScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout cl = new LinearLayout(this);
+            chipScroll.addView(cl);
+            final View[] sel = new View[1];
+            TextView all = chip("All", curCat < 0, () -> { chipsX = chipScroll.getScrollX(); go(-1, -1); });
+            cl.addView(all, lp(-2, -2, 0, 0, 0, 8, 0));
+            if (curCat < 0) sel[0] = all;
+            for (int i = 0; i < cats.size(); i++) {
+                final int idx = i;
+                TextView ch = chip(shortName(cats.get(i).name), curCat == i, () -> { chipsX = chipScroll.getScrollX(); go(idx, -1); });
+                cl.addView(ch, lp(-2, -2, 0, 0, 0, 8, 0));
+                if (curCat == i) sel[0] = ch;
+            }
+            final HorizontalScrollView hs = chipScroll;
+            hs.post(() -> {
+                hs.scrollTo(chipsX, 0);
+                View v = sel[0];
+                if (v != null && (v.getLeft() < chipsX || v.getRight() > chipsX + hs.getWidth())) hs.scrollTo(Math.max(0, v.getLeft() - ui.dp(24)), 0);
+            });
+            top.addView(chipScroll, lp(-1, -2, 0, 0, 12, 0, 0));
+            LinearLayout f = new LinearLayout(this);
+            f.addView(chip("⭐ Picks only", picksOnly, () -> { picksOnly = !picksOnly; render(); }), lp(-2, -2, 0, 0, 0, 8, 0));
+            f.addView(chip("Hide flagged", hideUnsafe, () -> { hideUnsafe = !hideUnsafe; render(); }));
+            top.addView(f, lp(-1, -2, 0, 0, 8, 0, 0));
+        }
+        root.addView(top);
+    }
+
+    void nav() {
+        LinearLayout nav = new LinearLayout(this);
+        nav.setBackground(ui.shape(th.panel, 0, 0, 0));
+        String[] names = {"Home", "Discover", "Saved", "Settings"};
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_search, R.drawable.ic_bookmark, R.drawable.ic_settings};
+        for (int k = 0; k < 4; k++) {
+            final String n = names[k];
+            boolean on = n.equals(tab);
+            int c = on ? th.accent : th.muted;
+            LinearLayout t = new LinearLayout(this);
+            t.setOrientation(LinearLayout.VERTICAL);
+            t.setGravity(Gravity.CENTER_HORIZONTAL);
+            t.setPadding(0, ui.dp(10), 0, ui.dp(10));
+            ImageView ic = ui.icon(icons[k], c, 24);
+            t.addView(ic);
+            t.addView(ui.text(n, 12, c, on), lp(-2, -2, 0, 0, 2, 0, 0));
             nav.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-            t.setOnClickListener(v -> { tab = n; curCat = -1; curSec = -1; query = ""; shown = PAGE; render(); });
+            t.setOnClickListener(v -> { tab = n; curCat = -1; curSec = -1; query = ""; detail = null; listState = null; render(); });
         }
         root.addView(nav);
     }
 
-    void home() {
-        body.addView(title("The free internet,\nin your pocket.", 30));
-        space(body, 8);
-        body.addView(text("Discover useful resources. Save your favourites.", 15, muted));
-        space(body, 16);
-        card(body, action("⌕   Search the free internet", () -> go(-1, -1)));
-        LinearLayout hero = col();
-        hero.addView(title("Explore the directory", 23));
-        hero.addView(text(Directory.total(cats) + " indexed resources • " + status, 14, muted));
-        hero.setOnClickListener(v -> go(-1, -1));
-        card(body, hero);
-        body.addView(title("Browse by category", 19));
-        space(body, 10);
-        listCategories(body);
+    // ------------------------------------------------------------------ rows
+
+    void rebuild() { if (adapter != null) adapter.set(buildRows()); }
+    void rebuildIfReady() { if (adapter != null) rebuild(); }
+
+    Row row(int type) { return new Row(type); }
+    Row text(String s) { Row r = row(TEXT); r.s1 = s; return r; }
+
+    ArrayList<Row> buildRows() {
+        if (detail != null) return detailRows();
+        if (tab.equals("Home")) return homeRows();
+        if (tab.equals("Settings")) return settingsRows();
+        return listRows();
     }
 
-    void listCategories(LinearLayout parent) {
+    static String shortName(String n) {
+        if (n.equals("Artificial Intelligence")) return "AI";
+        if (n.equals("Android / iOS") || n.equals("Linux / macOS")) return n;
+        int k = n.indexOf(" / ");
+        return k > 0 ? n.substring(0, k) : n;
+    }
+
+    int indexOfCat(String name) {
+        for (int i = 0; i < cats.size(); i++) if (cats.get(i).name.equals(name)) return i;
+        return -1;
+    }
+
+    Row catKid(int i, String label) {
+        final int idx = i;
+        Cat c = cats.get(i);
+        Row k = row(CAT);
+        k.s1 = label == null ? c.name : label;
+        k.s2 = c.count() + " links";
+        k.s3 = Directory.icon(c.name);
+        k.click = () -> go(idx, -1);
+        return k;
+    }
+
+    ArrayList<Row> homeRows() {
+        ArrayList<Row> out = new ArrayList<>();
+        out.add(row(HEADLINE));
+        Row sub = text("A curated directory of useful, free and open internet resources.");
+        sub.n = 15;
+        out.add(sub);
+        Row sb = row(SEARCHBAR);
+        sb.s1 = "Search the free internet";
+        sb.click = () -> { focusSearch = true; go(-1, -1); };
+        out.add(sb);
+        Row hero = row(HERO);
+        hero.s1 = "Explore the Directory";
+        hero.s2 = Directory.total(cats) + " links across " + cats.size() + " categories • " + status;
+        hero.click = () -> go(-1, -1);
+        out.add(hero);
+        Row pair = row(CATPAIR);
+        pair.kids = new ArrayList<>();
+        for (String n : new String[]{"Artificial Intelligence", "Gaming / Emulation"}) {
+            int i = indexOfCat(n);
+            if (i >= 0) pair.kids.add(catKid(i, null));
+        }
+        if (pair.kids.isEmpty()) for (int i = 0; i < Math.min(2, cats.size()); i++) pair.kids.add(catKid(i, null));
+        if (!pair.kids.isEmpty()) out.add(pair);
+        Row head = row(HEAD);
+        head.s1 = "Browse by Category";
+        head.s2 = "See All →";
+        head.click = () -> go(-1, -1);
+        out.add(head);
+        Row tiles = row(TILES);
+        tiles.kids = new ArrayList<>();
+        String[][] t = {{"Android / iOS", "Apps"}, {"Artificial Intelligence", "AI"}, {"Gaming / Emulation", "Games"}, {"Movies / TV / Anime", "Media"}, {"Developer Tools", "Tools"}};
+        for (String[] x : t) { int i = indexOfCat(x[0]); if (i >= 0) tiles.kids.add(catKid(i, x[1])); }
+        if (!tiles.kids.isEmpty()) out.add(tiles);
+        ArrayList<Item> fresh = new ArrayList<>();
+        HashSet<String> seen = new HashSet<>();
+        for (Cat c : cats) for (Sec s : c.secs) for (Item i : s.items) if (i.isNew && seen.add(i.url()) && fresh.size() < 5) fresh.add(i);
+        if (!fresh.isEmpty()) {
+            Row rh = row(HEAD);
+            rh.s1 = "Recently Added";
+            out.add(rh);
+            for (Item i : fresh) out.add(itemRow(i, true));
+        }
+        return out;
+    }
+
+    ArrayList<Row> listRows() {
+        boolean disc = tab.equals("Discover");
+        Cat c = catObj();
+        Sec s = secObj();
+        if (disc && query.trim().isEmpty()) {
+            if (c == null) return catRows();
+            if (s == null) return secRows(c);
+            return sectionRows(s);
+        }
+        return flatRows(disc, c, s);
+    }
+
+    ArrayList<Row> catRows() {
+        ArrayList<Row> out = new ArrayList<>();
         String kind = null;
         for (int i = 0; i < cats.size(); i++) {
-            final int idx = i;
             Cat c = cats.get(i);
-            if (!c.kind.isEmpty() && !c.kind.equals(kind)) heading(parent, c.kind.toUpperCase(Locale.ROOT), muted);
+            if (!c.kind.isEmpty() && !c.kind.equals(kind)) { Row k = row(KICKER); k.s1 = c.kind.toUpperCase(Locale.ROOT); out.add(k); }
             kind = c.kind;
-            LinearLayout r = col();
-            r.addView(title(c.name, 17));
-            r.addView(text(c.secs.size() + " sections • " + c.count() + " links", 13, muted));
-            r.setOnClickListener(v -> go(idx, -1));
-            card(parent, r);
+            Row r = catKid(i, null);
+            r.s2 = c.secs.size() + " sections • " + c.count() + " links";
+            out.add(r);
         }
+        return out;
     }
 
-    void listSections(LinearLayout parent, Cat c) {
+    ArrayList<Row> secRows(Cat c) {
+        ArrayList<Row> out = new ArrayList<>();
+        out.add(text(c.count() + " resources in " + c.name));
         for (int i = 0; i < c.secs.size(); i++) {
             final int idx = i;
             Sec s = c.secs.get(i);
-            LinearLayout r = col();
-            r.addView(title(s.name, 17));
-            r.addView(text(s.count + " links", 13, muted));
-            r.setOnClickListener(v -> go(curCat, idx));
-            card(parent, r);
+            Row r = row(CAT);
+            r.s1 = s.name;
+            r.s2 = s.count + " links";
+            r.s3 = Directory.icon(c.name);
+            r.click = () -> go(curCat, idx);
+            out.add(r);
         }
+        return out;
     }
 
-    void listSection(LinearLayout parent, Sec s) {
+    boolean visible(Item i) { return !(picksOnly && !i.starred) && !(hideUnsafe && (i.warn > 0 || "dead".equals(checkState(i.url())))); }
+
+    ArrayList<Row> sectionRows(Sec s) {
+        ArrayList<Row> out = new ArrayList<>();
+        ArrayList<Row> body = new ArrayList<>();
         String group = null;
-        int limit = Math.min(shown, s.items.size());
-        for (int i = 0; i < limit; i++) {
-            Item it = s.items.get(i);
-            if (!it.group.equals(group)) {
-                group = it.group;
-                if (!group.isEmpty()) heading(parent, group, accent);
+        int n = 0;
+        for (Item i : s.items) {
+            if (i.note ? picksOnly : !visible(i)) continue;
+            if (!i.group.equals(group)) {
+                group = i.group;
+                if (!group.isEmpty()) { Row g = row(GROUP); g.s1 = group; body.add(g); }
             }
-            if (it.note) {
-                TextView n = text(it.name, 13, muted);
-                n.setPadding(dp(2), 0, dp(2), dp(10));
-                parent.addView(n);
-            } else item(parent, it, false);
+            if (i.note) { Row r = row(NOTE); r.s1 = i.name; body.add(r); }
+            else { body.add(itemRow(i, false)); n++; }
         }
-        if (s.items.size() > limit) {
-            parent.addView(action("Show more (" + (s.items.size() - limit) + " left)", () -> { shown += PAGE; refresh(); }));
-        }
+        out.add(text(n + " resources in " + s.name));
+        out.addAll(body);
+        return out;
     }
 
-    void browse() {
-        boolean discover = tab.equals("Discover");
-        Cat c = discover && curCat >= 0 && curCat < cats.size() ? cats.get(curCat) : null;
-        Sec s = c != null && curSec >= 0 && curSec < c.secs.size() ? c.secs.get(curSec) : null;
-        if (c != null) {
-            final boolean inSec = s != null;
-            body.addView(action("‹  " + (inSec ? c.name : "All categories"), () -> {
-                if (inSec) curSec = -1; else curCat = -1;
-                query = ""; shown = PAGE;
-                render();
-            }));
-        }
-        body.addView(title(!discover ? tab : s != null ? s.name : c != null ? c.name : "Discover", 26));
-        space(body, 10);
-        EditText e = new EditText(this);
-        e.setSingleLine(true);
-        e.setTextColor(fg);
-        e.setHintTextColor(muted);
-        e.setHint(!discover ? "Search saved…" : s != null ? "Search in " + s.name + "…" : c != null ? "Search in " + c.name + "…" : "Search all resources…");
-        e.setText(query);
-        e.setBackground(shape(panel, 14));
-        pad(e, 12);
-        body.addView(e);
-        space(body, 10);
-        results = col();
-        body.addView(results);
-        refresh();
-        e.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence x, int a, int b, int d) {}
-            public void onTextChanged(CharSequence x, int a, int b, int d) { query = x.toString(); shown = PAGE; refresh(); }
-            public void afterTextChanged(Editable x) {}
-        });
-    }
-
-    void refresh() {
-        results.removeAllViews();
-        boolean discover = tab.equals("Discover");
-        boolean searching = !query.trim().isEmpty() || !discover;
-        Cat c = discover && curCat >= 0 && curCat < cats.size() ? cats.get(curCat) : null;
-        Sec s = c != null && curSec >= 0 && curSec < c.secs.size() ? c.secs.get(curSec) : null;
-        if (!searching) {
-            if (c == null) listCategories(results);
-            else if (s == null) listSections(results, c);
-            else listSection(results, s);
-            return;
+    ArrayList<Row> flatRows(boolean disc, Cat c, Sec s) {
+        ArrayList<Row> out = new ArrayList<>();
+        if (!disc) {
+            Row a = row(ACTION);
+            a.s1 = "Check saved links for dead sites";
+            a.click = () -> checkSaved();
+            out.add(a);
+            if (!checkProgress.isEmpty()) out.add(text(checkProgress));
         }
         String[] words = query.toLowerCase(Locale.ROOT).trim().split("\\s+");
         ArrayList<Item> matches = new ArrayList<>();
@@ -306,74 +536,291 @@ public class MainActivity extends Activity {
             for (Sec ss : cc.secs) {
                 if (s != null && ss != s) continue;
                 for (Item i : ss.items) {
-                    if (i.note) continue;
-                    if (!discover && !saved.contains(i.url())) continue;
+                    if (i.note || !visible(i)) continue;
+                    if (!disc && !saved.contains(i.url())) continue;
                     boolean ok = true;
                     for (String w : words) if (!i.blob().contains(w)) { ok = false; break; }
                     if (ok && seen.add(i.url())) matches.add(i);
                 }
             }
         }
-        results.addView(text(matches.size() + " results", 13, muted));
-        space(results, 8);
-        int limit = Math.min(shown, matches.size());
-        for (int i = 0; i < limit; i++) item(results, matches.get(i), true);
-        if (matches.size() > limit) {
-            results.addView(action("Show more (" + (matches.size() - limit) + " left)", () -> { shown += PAGE; refresh(); }));
+        String where = s != null ? s.name : c != null ? c.name : disc ? "all categories" : "Saved";
+        out.add(text(matches.size() + (disc ? " resources in " + where : " saved resources")));
+        if (!disc && matches.isEmpty() && query.trim().isEmpty()) out.add(text("Nothing saved yet. Tap the bookmark on any resource to keep it here."));
+        int limit = Math.min(1000, matches.size());
+        for (int i = 0; i < limit; i++) out.add(itemRow(matches.get(i), true));
+        if (matches.size() > limit) out.add(text("Showing the first 1000. Refine your search to see more."));
+        return out;
+    }
+
+    ArrayList<String[]> pillsFor(Item i) {
+        ArrayList<String[]> p = new ArrayList<>();
+        if (i.isNew) p.add(new String[]{"New", "new"});
+        if (i.warn == 1) p.add(new String[]{"⚠ Unsafe", "warn"});
+        else if (i.warn == 2) p.add(new String[]{"⚠ Not recommended", "warn"});
+        String cs = checkState(i.url());
+        if ("dead".equals(cs)) p.add(new String[]{"✗ Dead link", "bad"});
+        else if ("error".equals(cs)) p.add(new String[]{"Server error", "bad"});
+        if (!i.group.isEmpty() && p.size() < 3) {
+            String g = i.group.substring(i.group.lastIndexOf('›') + 1).trim();
+            p.add(new String[]{g.length() > 28 ? g.substring(0, 28) : g, "tag"});
         }
+        return p;
     }
 
-    void item(LinearLayout parent, Item i, boolean showPath) {
-        LinearLayout r = row(), details = col();
-        details.addView(title((i.starred ? "⭐ " : "") + i.name, 17));
-        if (!i.desc.isEmpty()) details.addView(text(i.desc, 13, muted));
-        if (showPath || i.desc.isEmpty()) details.addView(text(i.catName + " › " + i.secName, 12, muted));
-        details.setOnClickListener(v -> detail(i));
-        r.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
-        r.addView(action(saved.contains(i.url()) ? "★" : "☆", () -> { toggle(i); afterToggle(); }));
-        card(parent, r);
+    Row itemRow(Item i, boolean showPath) {
+        Row r = row(ITEM);
+        r.item = i;
+        r.s1 = i.name;
+        r.s2 = i.desc;
+        r.s3 = showPath ? i.catName + " › " + i.secName : "";
+        r.b = i.starred;
+        r.b2 = saved.contains(i.url());
+        r.kv = pillsFor(i);
+        r.click = () -> openDetail(i);
+        r.click2 = () -> { toggle(i); rebuild(); };
+        return r;
     }
 
-    void afterToggle() { if (tab.equals("Home")) render(); else refresh(); }
+    ArrayList<Row> settingsRows() {
+        ArrayList<Row> out = new ArrayList<>();
+        Row t = row(TITLE);
+        t.s1 = "Settings";
+        t.n = 26;
+        out.add(t);
+        Row k = row(KICKER);
+        k.s1 = "APPEARANCE";
+        out.add(k);
+        for (String n : new String[]{"Neon", "Light", "Terminal"}) {
+            Row a = row(ACTION);
+            a.s1 = (themeName.equals(n) ? "●  " : "○  ") + n;
+            a.click = () -> { themeName = n; prefs.edit().putString("theme", n).apply(); render(); };
+            out.add(a);
+        }
+        Row k2 = row(KICKER);
+        k2.s1 = "DIRECTORY";
+        out.add(k2);
+        int flagged = 0;
+        for (Cat c : cats) for (Sec s : c.secs) for (Item i : s.items) if (i.warn > 0) flagged++;
+        out.add(text(status + " • " + Directory.total(cats) + " links • " + flagged + " flagged from FMHY's unsafe list"));
+        Row r = row(ACTION);
+        r.s1 = "Refresh FMHY index";
+        r.click = () -> sync();
+        out.add(r);
+        out.add(text("Unofficial companion • v0.3\nNo account or analytics. Resource index cached locally. Flags come from the FMHY Unsafe Sites page and your own link checks; they are hints, not guarantees. External websites have their own privacy policies."));
+        return out;
+    }
+
+    ArrayList<Row> detailRows() {
+        Item i = detail;
+        ArrayList<Row> out = new ArrayList<>();
+        Row hero = row(DHERO);
+        hero.s1 = i.name;
+        out.add(hero);
+        Row gap = row(SPACE);
+        gap.n = 12;
+        out.add(gap);
+        Row t = row(DTITLE);
+        t.s1 = i.name;
+        t.b = i.starred;
+        t.s2 = i.catName + " › " + i.secName + (i.group.isEmpty() ? "" : " › " + i.group);
+        t.kv = pillsFor(i);
+        out.add(t);
+        if (!i.desc.isEmpty()) { Row d = text(i.desc); d.n = 15; d.b = true; out.add(d); }
+        if (i.warn > 0) {
+            Row w = row(WARN);
+            w.s1 = "FMHY lists this as " + (i.warn == 1 ? "unsafe" : "not recommended") + ": " + i.warnReason;
+            out.add(w);
+        }
+        Row bt = row(BUTTONS);
+        bt.b2 = saved.contains(i.url());
+        bt.click = () -> openGuard(i, i.url());
+        bt.click2 = () -> { toggle(i); rebuild(); };
+        out.add(bt);
+        Row info = row(INFO);
+        info.kv = new ArrayList<>();
+        String host = Uri.parse(i.url()).getHost();
+        info.kv.add(new String[]{"Website", host == null ? i.url() : host});
+        info.kv.add(new String[]{"Category", i.catName});
+        info.kv.add(new String[]{"Section", i.secName});
+        if (!i.group.isEmpty()) info.kv.add(new String[]{"Group", i.group});
+        info.kv.add(new String[]{"FMHY pick", i.starred ? "Yes" : "No"});
+        info.kv.add(new String[]{"Link status", linkStatus(i.url())});
+        info.kv.add(new String[]{"Safety", i.warn == 1 ? "⚠ Listed as unsafe" : i.warn == 2 ? "⚠ Not recommended" : "Not on FMHY's unsafe list"});
+        out.add(info);
+        Row ck = row(ACTION);
+        ck.s1 = "Check if link works";
+        ck.click = () -> checkLink(i);
+        out.add(ck);
+        Row ext = row(ACTION);
+        ext.s1 = "Open in browser app";
+        ext.click = () -> openExternal(i.url());
+        out.add(ext);
+        Row cp = row(ACTION);
+        cp.s1 = "Copy link";
+        cp.click = () -> copy(i.url());
+        out.add(cp);
+        if (i.links.size() > 1) {
+            Row h = row(HEAD);
+            h.s1 = "More links";
+            out.add(h);
+            for (int k = 1; k < i.links.size(); k++) {
+                Link l = i.links.get(k);
+                Row r = row(LINKROW);
+                r.s1 = l.label.isEmpty() ? l.url : l.label.matches("\\d+") ? i.name + " (" + l.label + ")" : l.label;
+                r.s2 = l.url;
+                r.click = () -> openGuard(i, l.url);
+                out.add(r);
+            }
+        }
+        ArrayList<Item> rel = related(i);
+        if (!rel.isEmpty()) {
+            Row h = row(HEAD);
+            h.s1 = "Related Resources";
+            out.add(h);
+            for (Item x : rel) {
+                Row r = itemRow(x, false);
+                r.click = () -> openDetail(x);
+                out.add(r);
+            }
+        }
+        return out;
+    }
+
+    ArrayList<Item> related(Item i) {
+        ArrayList<Item> out = new ArrayList<>();
+        for (Cat c : cats) {
+            if (!c.name.equals(i.catName)) continue;
+            for (Sec s : c.secs) {
+                if (!s.name.equals(i.secName)) continue;
+                int at = s.items.indexOf(i);
+                int n = s.items.size();
+                for (int k = 1; k < n && out.size() < 4; k++) {
+                    Item x = s.items.get((Math.max(at, 0) + k) % n);
+                    if (!x.note && x != i && !x.url().equals(i.url()) && x.group.equals(i.group)) out.add(x);
+                }
+            }
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ actions
 
     void toggle(Item i) {
         if (!saved.add(i.url())) saved.remove(i.url());
         prefs.edit().putStringSet("saved", new HashSet<>(saved)).apply();
     }
 
+    void openGuard(Item i, String url) {
+        if (i.warn > 0) {
+            new AlertDialog.Builder(this)
+                .setTitle("FMHY flags this site")
+                .setMessage(i.warnReason + "\n\nOpen it anyway?")
+                .setPositiveButton("Open anyway", (d, w) -> open(url))
+                .setNegativeButton("Cancel", null)
+                .show();
+        } else open(url);
+    }
+
+    /** Opens the link in a Chrome Custom Tab: it stays on top of this app and uses the browser's safe browsing. */
     void open(String url) {
+        try {
+            CustomTabsIntent.Builder b = new CustomTabsIntent.Builder();
+            b.setShowTitle(true);
+            b.setDefaultColorSchemeParams(new CustomTabColorSchemeParams.Builder().setToolbarColor(th.bg0).build());
+            b.setColorScheme(th.dark ? CustomTabsIntent.COLOR_SCHEME_DARK : CustomTabsIntent.COLOR_SCHEME_LIGHT);
+            b.build().launchUrl(this, Uri.parse(url));
+        } catch (Exception e) {
+            openExternal(url);
+        }
+    }
+
+    void openExternal(String url) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
         catch (Exception e) { Toast.makeText(this, "No browser available", Toast.LENGTH_SHORT).show(); }
     }
 
-    void detail(Item i) {
-        String path = i.catName + " › " + i.secName + (i.group.isEmpty() ? "" : " › " + i.group);
-        AlertDialog.Builder d = new AlertDialog.Builder(this)
-            .setTitle(i.name)
-            .setMessage(path + "\n\n" + (i.desc.isEmpty() ? "" : i.desc + "\n\n") + i.url() + "\n\nExternal links are not verified for safety.")
-            .setPositiveButton("Open site", (x, w) -> open(i.url()))
-            .setNeutralButton(saved.contains(i.url()) ? "Remove bookmark" : "Save", (x, w) -> { toggle(i); afterToggle(); });
-        if (i.links.size() > 1) d.setNegativeButton("More links (" + (i.links.size() - 1) + ")", (x, w) -> moreLinks(i));
-        else d.setNegativeButton("Close", null);
-        d.show();
+    void copy(String url) {
+        ClipboardManager m = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (m != null) m.setPrimaryClip(ClipData.newPlainText("link", url));
+        Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show();
     }
 
-    void moreLinks(Item i) {
-        String[] labels = new String[i.links.size()];
-        for (int k = 0; k < labels.length; k++) {
-            String l = i.links.get(k).label;
-            labels[k] = k == 0 ? i.name : l.matches("\\d+") ? i.name + " (" + l + ")" : l.isEmpty() ? i.links.get(k).url : l;
+    void shareItem(Item i) {
+        if (i == null) return;
+        Intent s = new Intent(Intent.ACTION_SEND);
+        s.setType("text/plain");
+        s.putExtra(Intent.EXTRA_TEXT, i.name + "\n" + i.url());
+        startActivity(Intent.createChooser(s, "Share link"));
+    }
+
+    String checkState(String url) {
+        String v = checks.getString(url, null);
+        return v == null ? null : v.split("\\|")[0];
+    }
+
+    static String ago(long ts) {
+        long m = (System.currentTimeMillis() - ts) / 60000;
+        if (m < 1) return "just now";
+        if (m < 60) return m + " min ago";
+        if (m < 1440) return (m / 60) + " h ago";
+        return (m / 1440) + " d ago";
+    }
+
+    String linkStatus(String url) {
+        String v = checks.getString(url, null);
+        if (v == null) return "Not checked";
+        String[] p = v.split("\\|");
+        String when = p.length > 1 ? " (" + ago(Long.parseLong(p[1])) + ")" : "";
+        switch (p[0]) {
+            case "ok": return "✓ Online" + when;
+            case "blocked": return "Up, blocks checks" + when;
+            case "dead": return "✗ Dead / unreachable" + when;
+            case "error": return "Server error" + when;
+            default: return "Can't check (not https)";
         }
-        new AlertDialog.Builder(this).setTitle(i.name).setItems(labels, (x, w) -> open(i.links.get(w).url)).show();
     }
 
-    void settings() {
-        body.addView(title("Appearance", 24));
-        for (String t : new String[]{"Neon", "Light", "Terminal"})
-            card(body, action((theme.equals(t) ? "●  " : "○  ") + t, () -> { theme = t; prefs.edit().putString("theme", t).apply(); render(); }));
-        body.addView(title("Directory", 24));
-        body.addView(text(status, 14, muted));
-        card(body, action("Refresh FMHY index", () -> sync()));
-        body.addView(text("Unofficial companion • v0.2\nNo account or analytics. Resource index cached locally. External websites have their own privacy policies.", 14, muted));
+    String checkMessage(String s) {
+        switch (s) {
+            case "ok": return "✓ Link is online";
+            case "blocked": return "The site is up but blocks automatic checks, so it is probably fine";
+            case "dead": return "✗ Link looks dead or unreachable";
+            case "error": return "The site returned a server error. Try again later";
+            default: return "Only https links can be checked";
+        }
+    }
+
+    void checkLink(Item i) {
+        final String url = i.url();
+        Toast.makeText(this, "Checking link…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String res = Directory.check(url);
+            checks.edit().putString(url, res + "|" + System.currentTimeMillis()).apply();
+            runOnUiThread(() -> { Toast.makeText(this, checkMessage(res), Toast.LENGTH_LONG).show(); rebuildIfReady(); });
+        }).start();
+    }
+
+    void checkSaved() {
+        LinkedHashMap<String, Item> list = new LinkedHashMap<>();
+        for (Cat c : cats) for (Sec s : c.secs) for (Item i : s.items) if (!i.note && saved.contains(i.url()) && !list.containsKey(i.url())) list.put(i.url(), i);
+        final int n = list.size();
+        if (n == 0) { Toast.makeText(this, "Nothing saved to check", Toast.LENGTH_SHORT).show(); return; }
+        checkProgress = "Checking 0/" + n + "…";
+        rebuildIfReady();
+        final AtomicInteger done = new AtomicInteger();
+        ExecutorService ex = Executors.newFixedThreadPool(6);
+        for (String url : list.keySet()) {
+            ex.submit(() -> {
+                String res = Directory.check(url);
+                checks.edit().putString(url, res + "|" + System.currentTimeMillis()).apply();
+                int d = done.incrementAndGet();
+                runOnUiThread(() -> {
+                    checkProgress = d == n ? "Checked " + n + " saved links" : "Checking " + d + "/" + n + "…";
+                    if (tab.equals("Saved") && detail == null) rebuildIfReady();
+                });
+            });
+        }
+        ex.shutdown();
     }
 }
