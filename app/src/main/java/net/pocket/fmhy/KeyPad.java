@@ -21,9 +21,12 @@ final class KeyPad {
     static void send(WebView target, int action, int code) {
         String[] k = dom(code);
         if (k == null) return;
-        String type = action == KeyEvent.ACTION_DOWN ? "keydown" : "keyup";
-        String js = "(function(){var N=" + k[2] + ";function f(t){try{var e=new KeyboardEvent('" + type + "',{key:'" + k[0]
-            + "',code:'" + k[1] + "',bubbles:true,cancelable:true,composed:true});"
+        sendDom(target, action == KeyEvent.ACTION_DOWN, k[0], k[1], k[2], false, false, false);
+    }
+
+    static void sendDom(WebView target, boolean down, String key, String code, String keyCode, boolean shift, boolean ctrl, boolean alt) {
+        String js = "(function(){var N=" + keyCode + ";function f(t){try{var e=new KeyboardEvent('" + (down ? "keydown" : "keyup") + "',{key:'"
+            + key.replace("\\", "\\\\").replace("'", "\\'") + "',code:'" + code + "',bubbles:true,cancelable:true,composed:true,shiftKey:" + shift + ",ctrlKey:" + ctrl + ",altKey:" + alt + "});"
             + "Object.defineProperty(e,'keyCode',{get:function(){return N}});Object.defineProperty(e,'which',{get:function(){return N}});"
             + "t.dispatchEvent(e)}catch(x){}}f(window.__player||document.activeElement||document.body)})()";
         target.post(() -> target.evaluateJavascript(js, null));

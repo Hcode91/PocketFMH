@@ -22,6 +22,7 @@ public class FlashPlayerActivity extends Activity {
     WebView web;
     FrameLayout root;
     FrameLayout pad;
+    Controls controls;
     FlashLib.Game game;
     SharedPreferences prefs;
     int opacity = 60;
@@ -66,6 +67,7 @@ public class FlashPlayerActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
         });
 
+        controls = new Controls(this, root, web, "f_" + game.id);
         buildPad();
 
         TextView menu = new TextView(this);
@@ -102,15 +104,17 @@ public class FlashPlayerActivity extends Activity {
     void buildPad() {
         if (pad != null) root.removeView(pad);
         pad = KeyPad.build(this, web, game.layout, opacity);
-        root.addView(pad, 1, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(pad, root.indexOfChild(controls.over), new FrameLayout.LayoutParams(-1, -1));
+        controls.setPad(pad);
     }
 
     void showMenu() {
         KeyPad.releaseAll(pad);
+        controls.releaseAll();
         String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", "Restart game", "Back to library"};
         new AlertDialog.Builder(this).setTitle(game.title).setItems(items, (d, w) -> {
             if (w == 0) chooseLayout();
-            else if (w == 1) { opacity = opacity >= 90 ? 20 : opacity + 20; prefs.edit().putInt("flashOpacity", opacity).apply(); buildPad(); }
+            else if (w == 1) { opacity = opacity >= 90 ? 20 : opacity + 20; prefs.edit().putInt("flashOpacity", opacity).apply(); buildPad(); controls.setOpacity(opacity); }
             else if (w == 2) load();
             else finish();
         }).show();
@@ -133,7 +137,7 @@ public class FlashPlayerActivity extends Activity {
             | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
-    @Override protected void onPause() { super.onPause(); KeyPad.releaseAll(pad); if (web != null) web.onPause(); }
+    @Override protected void onPause() { super.onPause(); KeyPad.releaseAll(pad); if (controls != null) controls.releaseAll(); if (web != null) web.onPause(); }
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override protected void onDestroy() {

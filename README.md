@@ -25,3 +25,8 @@ Ruffle is downloaded from npm during the CI build and is not committed.
 In the in-app browser, open a game page and tap **Offline save**. The page reloads and every file it loads is stored on your phone while you play. Tap **Stop**, pick the page that starts the game, name it, and it appears in the Flash library tab. Playing it later loads from the stored copy under its original address. In the player's menu, **Add missing files while I play** tops the copy up.
 
 Limits: multiplayer or server-dependent games, logins, and files you never triggered while recording won't work offline.
+
+## On-screen keyboard, mouse and screen fit (v0.8)
+
+Both players now have **KB** (full on-screen keyboard with sticky Shift/Ctrl/Alt) and **Mouse** (Off / Pad / Touch / Look) buttons at the top left. In Pad mode you drag a cursor, tap to click, hold then drag to drag, and two-finger tap to right-click. Touch mode puts the cursor under your finger. Look mode sends drag movement for aiming, with L and R buttons.
+Web games are laid out as a larger virtual screen and scaled to fit the phone; use **Make game smaller / larger** in the ⋮ menu to adjust.

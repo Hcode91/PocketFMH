@@ -11,6 +11,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.*;
+import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import java.util.Collections;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -25,6 +29,11 @@ public class WebGamePlayerActivity extends Activity {
     int opacity = 60;
     boolean topUp;
     String ua = "";
+    Controls controls;
+    int vw;
+    ScriptHandler vwHandler;
+    boolean vwViaDocStart;
+    String vwScript = "";
 
     int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
 
@@ -56,7 +65,15 @@ public class WebGamePlayerActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setSupportMultipleWindows(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
         ua = s.getUserAgentString();
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        double aspect = Math.max(dm.widthPixels, dm.heightPixels) / (double) Math.min(dm.widthPixels, dm.heightPixels);
+        vw = prefs.getInt("vw_" + game.id, (int) Math.round(720 * aspect));
+        applyViewport();
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.setWebChromeClient(new WebChromeClient());
@@ -68,8 +85,12 @@ public class WebGamePlayerActivity extends Activity {
                 String sch = r.getUrl().getScheme();
                 return !("http".equals(sch) || "https".equals(sch));
             }
+            @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
+                if (!vwViaDocStart) v.evaluateJavascript(vwScript, null);
+            }
         });
 
+        controls = new Controls(this, root, web, "w_" + game.id);
         buildPad();
 
         TextView menu = new TextView(this);
@@ -90,26 +111,47 @@ public class WebGamePlayerActivity extends Activity {
         web.requestFocus();
     }
 
+    /** Makes the page lay out as if the screen were vw CSS pixels wide, then scales that to fit, so desktop-sized games fit the phone. */
+    void applyViewport() {
+        vwScript = "(function(){var W=" + vw + ";function f(){try{var h=document.head||document.documentElement;if(!h)return;var m=document.querySelector('meta[name=viewport]');"
+            + "if(!m){m=document.createElement('meta');m.name='viewport';h.appendChild(m)}var c='width='+W+',user-scalable=no';if(m.content!==c)m.content=c}catch(e){}}"
+            + "f();document.addEventListener('DOMContentLoaded',f);new MutationObserver(f).observe(document,{childList:true,subtree:true})})()";
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            if (vwHandler != null) vwHandler.remove();
+            vwHandler = WebViewCompat.addDocumentStartJavaScript(web, vwScript, Collections.singleton("*"));
+            vwViaDocStart = true;
+        }
+    }
+
     void load() { web.loadUrl(game.startUrl == null || game.startUrl.isEmpty() ? game.pageUrl : game.startUrl); }
 
     void buildPad() {
         if (pad != null) root.removeView(pad);
         pad = KeyPad.build(this, web, game.layout, opacity);
-        root.addView(pad, 1, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(pad, root.indexOfChild(controls.over), new FrameLayout.LayoutParams(-1, -1));
+        controls.setPad(pad);
     }
 
     void showMenu() {
         KeyPad.releaseAll(pad);
-        String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Restart game", "Back to library"};
+        controls.releaseAll();
+        String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", "Make game smaller", "Make game larger",
+            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Restart game", "Back to library"};
         new AlertDialog.Builder(this).setTitle(game.title).setItems(items, (d, w) -> {
             if (w == 0) chooseLayout();
-            else if (w == 1) { opacity = opacity >= 90 ? 20 : opacity + 20; prefs.edit().putInt("flashOpacity", opacity).apply(); buildPad(); }
-            else if (w == 2) {
+            else if (w == 1) { opacity = opacity >= 90 ? 20 : opacity + 20; prefs.edit().putInt("flashOpacity", opacity).apply(); buildPad(); controls.setOpacity(opacity); }
+            else if (w == 2 || w == 3) {
+                vw = w == 2 ? Math.min(4000, Math.round(vw * 1.25f)) : Math.max(640, Math.round(vw / 1.25f));
+                prefs.edit().putInt("vw_" + game.id, vw).apply();
+                applyViewport();
+                load();
+            }
+            else if (w == 4) {
                 topUp = !topUp;
                 if (!topUp) cache.save();
                 Toast.makeText(this, topUp ? "Files not yet saved will be fetched and kept. Play on to cover more of the game." : "Saved.", Toast.LENGTH_LONG).show();
             }
-            else if (w == 3) load();
+            else if (w == 5) load();
             else finish();
         }).show();
     }
@@ -134,6 +176,7 @@ public class WebGamePlayerActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         KeyPad.releaseAll(pad);
+        if (controls != null) controls.releaseAll();
         if (topUp && cache != null) cache.save();
         if (web != null) web.onPause();
     }
