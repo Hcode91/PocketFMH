@@ -709,15 +709,22 @@ public class MainActivity extends Activity {
 
     static final int REQ_SWF = 7;
 
+    /** Every site in Gaming > Browser Games > Multi-Game Sites. */
     ArrayList<Item> flashSites() {
         ArrayList<Item> out = new ArrayList<>();
         int ci = indexOfCat("Gaming / Emulation");
         if (ci < 0) return out;
         for (Sec s : cats.get(ci).secs) {
             if (!s.name.equals("Browser Games")) continue;
-            for (Item i : s.items)
-                if (!i.note && i.blob().contains("flash") && !i.name.equals("Flash Tools") && i.url().startsWith("http")) out.add(i);
+            for (Item i : s.items) {
+                if (i.note || !"Multi-Game Sites".equals(i.group) || !i.url().startsWith("http")) continue;
+                String u = i.url();
+                if (u.contains("rentry.co") || u.contains("github.com")) continue;
+                if (i.name.equals("Flash Tools")) continue;
+                out.add(i);
+            }
         }
+        Collections.sort(out, (x, y) -> Boolean.compare(!y.name.toLowerCase().contains("flash"), !x.name.toLowerCase().contains("flash")));
         return out;
     }
 
@@ -754,7 +761,7 @@ public class MainActivity extends Activity {
         ArrayList<FlashLib.Game> games = FlashLib.load(this);
         Collections.sort(games, (a, b) -> Long.compare(Math.max(b.played, b.added), Math.max(a.played, a.added)));
         if (games.isEmpty()) {
-            out.add(text("No games yet. Open one of the Flash sites below, find a game and start it, then tap Save game when the button appears."));
+            out.add(text("No games yet. Open a site below, then tap a game to save it."));
         } else {
             Row h = row(HEAD);
             h.s1 = "My games (" + games.size() + ")";
@@ -770,13 +777,19 @@ public class MainActivity extends Activity {
         ArrayList<Item> sites = flashSites();
         if (!sites.isEmpty()) {
             Row h = row(HEAD);
-            h.s1 = "Flash sites from FMHY";
+            h.s1 = "Multi-game sites (" + sites.size() + ")";
             out.add(h);
+            out.add(text("Tap a site to read its game list inside the app. Tap a game to fetch it into your library."));
+            Row all = row(ACTION);
+            all.s1 = "Browse every collected list";
+            all.click = () -> startActivity(new Intent(this, FlashCatalogActivity.class));
+            out.add(all);
             for (Item i : sites) {
                 Row r = row(LINKROW);
                 r.s1 = i.name;
-                r.s2 = i.desc.isEmpty() ? i.url() : i.desc;
-                r.click = () -> openFlashSite(i.url());
+                int n = FlashCatalog.count(this, i.url());
+                r.s2 = n > 0 ? n + " games collected" : (i.desc.isEmpty() ? i.url() : i.desc);
+                r.click = () -> startActivity(new Intent(this, FlashCatalogActivity.class).putExtra("site", i.url()).putExtra("name", i.name));
                 out.add(r);
             }
         }
