@@ -48,6 +48,8 @@ final class Controls {
     final MouseLayer mouse;
     final KbView kb;
     final TextView kbPill, mousePill;
+    final android.widget.LinearLayout pills;
+    boolean padWanted = true;
     final FrameLayout mouseBtns;
     final Handler ui = new Handler(Looper.getMainLooper());
     View pad;
@@ -89,12 +91,17 @@ final class Controls {
         kbPill.setOnClickListener(v -> toggleKeyboard());
         mousePill = pill("");
         mousePill.setOnClickListener(v -> cycleMode());
-        FrameLayout.LayoutParams p1 = new FrameLayout.LayoutParams(-2, dp(40), Gravity.TOP | Gravity.START);
-        p1.setMargins(dp(60), dp(12), 0, 0);
-        over.addView(kbPill, p1);
-        FrameLayout.LayoutParams p2 = new FrameLayout.LayoutParams(-2, dp(40), Gravity.TOP | Gravity.START);
-        p2.setMargins(dp(112), dp(12), 0, 0);
-        over.addView(mousePill, p2);
+        pills = new android.widget.LinearLayout(act);
+        pills.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        android.widget.LinearLayout.LayoutParams q1 = new android.widget.LinearLayout.LayoutParams(-2, dp(40));
+        q1.rightMargin = dp(8);
+        pills.addView(kbPill, q1);
+        android.widget.LinearLayout.LayoutParams q2 = new android.widget.LinearLayout.LayoutParams(-2, dp(40));
+        q2.rightMargin = dp(8);
+        pills.addView(mousePill, q2);
+        FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        pl.setMargins(dp(60), dp(12), 0, 0);
+        over.addView(pills, pl);
         root.addView(over, new FrameLayout.LayoutParams(-1, -1));
         applyMode(false);
     }
@@ -120,7 +127,21 @@ final class Controls {
         return v;
     }
 
-    void setPad(View p) { pad = p; if (p != null) p.setVisibility(kb.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); }
+    void setPad(View p) { pad = p; updatePad(); }
+
+    void setPadWanted(boolean on) { padWanted = on; updatePad(); }
+
+    void updatePad() { if (pad != null) pad.setVisibility(padWanted && kb.getVisibility() != View.VISIBLE ? View.VISIBLE : View.GONE); }
+
+    /** Adds a small extra button next to KB and Mouse. */
+    TextView addPill(String text, View.OnClickListener l) {
+        TextView t = pill(text);
+        t.setOnClickListener(l);
+        android.widget.LinearLayout.LayoutParams q = new android.widget.LinearLayout.LayoutParams(-2, dp(40));
+        q.rightMargin = dp(8);
+        pills.addView(t, q);
+        return t;
+    }
 
     void setOpacity(int pct) { alpha = Math.max(0.15f, Math.min(1f, pct / 100f)); kb.invalidate(); for (int i = 0; i < mouseBtns.getChildCount(); i++) mouseBtns.getChildAt(i).invalidate(); }
 
@@ -128,7 +149,7 @@ final class Controls {
         boolean show = kb.getVisibility() != View.VISIBLE;
         if (!show) kb.releaseAll();
         kb.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (pad != null) pad.setVisibility(show ? View.GONE : View.VISIBLE);
+        updatePad();
         kbPill.setBackground(pillBg(show));
     }
 

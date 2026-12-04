@@ -15,6 +15,7 @@ import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.*;
 import android.widget.*;
 import androidx.webkit.WebViewCompat;
@@ -39,6 +40,10 @@ public class FlashBrowserActivity extends Activity {
     String ogImage = "", pageTitle = "";
     // game-link collector
     TextView games;
+    FrameLayout stage;
+    Controls controls;
+    View padView;
+    boolean keysOn;
     final Handler ui = new Handler(Looper.getMainLooper());
     final ArrayList<FlashCatalog.Entry> entries = new ArrayList<>();
     final HashSet<String> seenUrl = new HashSet<>(), seenTitle = new HashSet<>();
@@ -130,7 +135,9 @@ public class FlashBrowserActivity extends Activity {
         root.addView(bar, new LinearLayout.LayoutParams(-1, dp(3)));
 
         web = new WebView(this);
-        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        stage = new FrameLayout(this);
+        stage.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
 
         WebSettings s = web.getSettings();
@@ -138,6 +145,21 @@ public class FlashBrowserActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
         uaStr = s.getUserAgentString();
+        controls = new Controls(this, stage, web, "browser");
+        final TextView keysPill = controls.addPill("Keys", null);
+        keysPill.setOnClickListener(v -> {
+            keysOn = !keysOn;
+            if (padView == null) {
+                padView = KeyPad.build(this, web, "arrows", 60);
+                stage.addView(padView, stage.indexOfChild(controls.over), new FrameLayout.LayoutParams(-1, -1));
+                controls.setPad(padView);
+            }
+            controls.setPadWanted(keysOn);
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setColor(keysOn ? 0xCC35E8DA : 0x66000000);
+            g.setCornerRadius(dp(20));
+            keysPill.setBackground(g);
+        });
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
@@ -419,7 +441,7 @@ public class FlashBrowserActivity extends Activity {
         else super.onBackPressed();
     }
 
-    @Override protected void onPause() { super.onPause(); if (web != null) web.onPause(); }
+    @Override protected void onPause() { super.onPause(); if (controls != null) controls.releaseAll(); if (padView instanceof ViewGroup) KeyPad.releaseAll((ViewGroup) padView); if (web != null) web.onPause(); }
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override protected void onDestroy() {
