@@ -134,6 +134,9 @@ public class FlashBrowserActivity extends Activity {
         setContentView(root);
 
         WebSettings s = web.getSettings();
+        s.setUserAgentString(FlashWeb.DESKTOP_UA);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
         uaStr = s.getUserAgentString();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);

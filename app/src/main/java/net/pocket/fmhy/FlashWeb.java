@@ -10,6 +10,8 @@ import java.util.regex.Pattern;
 /** Serves Ruffle and saved games to WebViews from a private https://ruffle.local origin, with no real network involved. */
 final class FlashWeb {
     static final String HOST = "ruffle.local";
+    /** Games often refuse mobile browsers ("WebGL not supported on mobile"), so the game browser and player present as desktop Chrome. */
+    static final String DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
     static final String BASE = "https://ruffle.local/";
     private static final Pattern ID = Pattern.compile("[a-z0-9]{3,40}");
 

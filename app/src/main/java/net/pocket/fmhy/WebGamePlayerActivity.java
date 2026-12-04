@@ -69,6 +69,7 @@ public class WebGamePlayerActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
+        s.setUserAgentString(FlashWeb.DESKTOP_UA);
         ua = s.getUserAgentString();
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         double aspect = Math.max(dm.widthPixels, dm.heightPixels) / (double) Math.min(dm.widthPixels, dm.heightPixels);

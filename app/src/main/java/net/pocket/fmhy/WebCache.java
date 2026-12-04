@@ -156,7 +156,7 @@ final class WebCache {
                     String k = e.getKey();
                     if (k.equalsIgnoreCase("Range") || k.equalsIgnoreCase("Host") || k.equalsIgnoreCase("Accept-Encoding") || k.equalsIgnoreCase("Cookie")
                         || k.equalsIgnoreCase("If-None-Match") || k.equalsIgnoreCase("If-Modified-Since") || k.equalsIgnoreCase("User-Agent")
-                        || k.equalsIgnoreCase("Connection")) continue;
+                        || k.equalsIgnoreCase("Connection") || k.toLowerCase(Locale.ROOT).startsWith("sec-ch-ua")) continue;
                     c.setRequestProperty(k, e.getValue());
                 }
                 String ck = CookieManager.getInstance().getCookie(cur);
