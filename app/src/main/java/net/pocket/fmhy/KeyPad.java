@@ -20,6 +20,47 @@ final class KeyPad {
     static void send(WebView target, int action, int code) {
         long t = SystemClock.uptimeMillis();
         target.dispatchKeyEvent(new KeyEvent(t, t, action, code, 0));
+        if (action == KeyEvent.ACTION_UP) jsUp(target, code);
+    }
+
+    /** DOM names for the keys the pad uses: {key, code, keyCode}. */
+    static String[] dom(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_UP: return new String[]{"ArrowUp", "ArrowUp", "38"};
+            case KeyEvent.KEYCODE_DPAD_DOWN: return new String[]{"ArrowDown", "ArrowDown", "40"};
+            case KeyEvent.KEYCODE_DPAD_LEFT: return new String[]{"ArrowLeft", "ArrowLeft", "37"};
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return new String[]{"ArrowRight", "ArrowRight", "39"};
+            case KeyEvent.KEYCODE_SPACE: return new String[]{" ", "Space", "32"};
+            case KeyEvent.KEYCODE_SHIFT_LEFT: return new String[]{"Shift", "ShiftLeft", "16"};
+            default:
+                if (code >= KeyEvent.KEYCODE_A && code <= KeyEvent.KEYCODE_Z) {
+                    char ch = (char) ('a' + (code - KeyEvent.KEYCODE_A));
+                    return new String[]{String.valueOf(ch), "Key" + Character.toUpperCase(ch), String.valueOf(65 + (code - KeyEvent.KEYCODE_A))};
+                }
+                return null;
+        }
+    }
+
+    /** Backup release: also tell the page directly that the key is up, so a lost key-up can never leave a key stuck. */
+    static void jsUp(WebView target, int code) {
+        String[] k = dom(code);
+        if (k == null) return;
+        String js = "(function(){var N=" + k[2] + ";function f(t){try{var e=new KeyboardEvent('keyup',{key:'" + k[0].replace("'", "\\'") + "',code:'" + k[1]
+            + "',bubbles:true,cancelable:true});Object.defineProperty(e,'keyCode',{get:function(){return N}});"
+            + "Object.defineProperty(e,'which',{get:function(){return N}});t.dispatchEvent(e)}catch(x){}}"
+            + "f(window.__player||document);f(document)})()";
+        target.post(() -> target.evaluateJavascript(js, null));
+    }
+
+    /** Lifts every held key on the overlay (used when the game is paused or a menu opens). */
+    static void releaseAll(ViewGroup overlay) {
+        if (overlay == null) return;
+        for (int i = 0; i < overlay.getChildCount(); i++) {
+            View v = overlay.getChildAt(i);
+            if (v instanceof DPad) ((DPad) v).apply(new boolean[4]);
+            else if (v instanceof Btn) ((Btn) v).release();
+            else if (v instanceof ViewGroup) releaseAll((ViewGroup) v);
+        }
     }
 
     /** Four-direction pad: slide a finger around it, diagonals press two keys. */
@@ -30,8 +71,20 @@ final class KeyPad {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Path tri = new Path();
         final float alpha;
+        boolean touching;
+        final Runnable watchdog = new Runnable() {
+            @Override public void run() {
+                boolean any = false;
+                for (boolean b : down) any |= b;
+                if (any && !touching) apply(new boolean[4]);
+                if (any) postDelayed(this, 200);
+            }
+        };
 
         DPad(Context c, WebView target, int[] keys, float alpha) { super(c); this.target = target; this.keys = keys; this.alpha = alpha; }
+
+        @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); apply(new boolean[4]); }
+        @Override protected void onWindowVisibilityChanged(int vis) { super.onWindowVisibilityChanged(vis); if (vis != View.VISIBLE) apply(new boolean[4]); }
 
         void apply(boolean[] want) {
             for (int i = 0; i < 4; i++) {
@@ -46,7 +99,8 @@ final class KeyPad {
 
         @Override public boolean onTouchEvent(MotionEvent e) {
             int a = e.getActionMasked();
-            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) { apply(new boolean[4]); return true; }
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL || a == MotionEvent.ACTION_OUTSIDE) { touching = false; apply(new boolean[4]); return true; }
+            if (a == MotionEvent.ACTION_DOWN) { touching = true; removeCallbacks(watchdog); postDelayed(watchdog, 200); }
             float cx = getWidth() / 2f, cy = getHeight() / 2f, r = Math.min(cx, cy);
             float dx = e.getX() - cx, dy = e.getY() - cy, dead = r * 0.25f;
             apply(new boolean[]{dy < -dead, dy > dead, dx < -dead, dx > dead});
@@ -87,6 +141,11 @@ final class KeyPad {
         boolean on;
 
         Btn(Context c, WebView target, String label, int key, float alpha) { super(c); this.target = target; this.label = label; this.key = key; this.alpha = alpha; }
+
+        void release() { if (on) { on = false; send(target, KeyEvent.ACTION_UP, key); invalidate(); } }
+
+        @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); release(); }
+        @Override protected void onWindowVisibilityChanged(int vis) { super.onWindowVisibilityChanged(vis); if (vis != View.VISIBLE) release(); }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
             int a = e.getActionMasked();

@@ -106,6 +106,7 @@ public class FlashPlayerActivity extends Activity {
     }
 
     void showMenu() {
+        KeyPad.releaseAll(pad);
         String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", "Restart game", "Back to library"};
         new AlertDialog.Builder(this).setTitle(game.title).setItems(items, (d, w) -> {
             if (w == 0) chooseLayout();
@@ -132,7 +133,7 @@ public class FlashPlayerActivity extends Activity {
             | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
-    @Override protected void onPause() { super.onPause(); if (web != null) web.onPause(); }
+    @Override protected void onPause() { super.onPause(); KeyPad.releaseAll(pad); if (web != null) web.onPause(); }
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override protected void onDestroy() {
