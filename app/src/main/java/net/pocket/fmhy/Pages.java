@@ -17,6 +17,7 @@ abstract class Pages implements Closeable {
     abstract int count();
     abstract byte[] page(int i, int width) throws IOException;
     String mime(int i) { return "image/jpeg"; }
+    @Override public abstract void close();
 
     static final Set<String> IMG = new HashSet<>(Arrays.asList("jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "heic", "heif"));
 
