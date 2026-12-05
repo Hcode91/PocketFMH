@@ -19,6 +19,7 @@ import org.json.JSONArray;
  *  - CleverApps games (Fairyland and the other CrazyGames titles built on their engine): the bundle manifest
  *    in the game script, read from the live page through the game's own address rules.
  *  - Construct 3 games: offline.json next to the game page.
+ *  - Always: the page's own scripts and stylesheets.
  */
 final class WholeGame {
     /** Runs in the game page and returns a JSON list of absolute addresses. */
@@ -26,7 +27,8 @@ final class WholeGame {
         + "function each(o,f){if(o)for(var k in o){try{f(o[k],k)}catch(e){}}}"
         + "function src(v){if(!v||!v.getUrl)return;var u=v.getUrl();if(typeof u==='string')add(u);else if(u&&u.srcs)u.srcs.forEach(add)}"
         + "try{var B=window.bundles;if(B&&typeof B==='object')each(B,function(b){each(b.urls,src);each(b.plugins,src);(b.fromSourceResources||[]).forEach(function(r){try{src(r)}catch(e){}})})}catch(e){}"
-        + "return JSON.stringify({engine:window.bundles&&window.cleverapps?'CleverApps':'',urls:Object.keys(out)})})()";
+        + "try{document.querySelectorAll('script[src],link[rel=stylesheet][href],link[rel=preload][href],link[rel=icon][href]').forEach(function(e){add(e.src||e.href)})}catch(e){}"
+        + "return JSON.stringify({engine:window.bundles&&window.cleverapps?'CleverApps':'',lists:!!window.bundles,urls:Object.keys(out)})})()";
 
     interface Done { void run(); }
 
@@ -39,18 +41,22 @@ final class WholeGame {
         web.evaluateJavascript(FINDER, res -> {
             final LinkedHashSet<String> urls = new LinkedHashSet<>();
             String engine = "";
+            boolean lists = false;
             try {
                 String s = res;
                 if (s != null && s.startsWith("\"")) s = new JSONArray("[" + s + "]").getString(0);
                 org.json.JSONObject o = new org.json.JSONObject(s);
                 engine = o.optString("engine");
+                lists = o.optBoolean("lists");
                 JSONArray arr = o.optJSONArray("urls");
                 if (arr != null) for (int i = 0; i < arr.length(); i++) urls.add(arr.getString(i));
             } catch (Exception ignored) { }
             final String eng = engine;
+            final boolean hadList = lists;
             new Thread(() -> {
                 // Construct 3 keeps a full file list in offline.json beside the page.
-                if (urls.isEmpty()) {
+                boolean construct = false;
+                if (!hadList) {
                     try {
                         URL base = new URL(pageUrl);
                         String off = new URL(base, "offline.json").toString();
@@ -58,17 +64,18 @@ final class WholeGame {
                         if (m != null) {
                             String txt = readAll(new java.io.File(cache.dir, m.file));
                             JSONArray list = new org.json.JSONObject(txt).optJSONArray("fileList");
-                            if (list != null) for (int i = 0; i < list.length(); i++) urls.add(new URL(base, list.getString(i)).toString());
+                            if (list != null) { construct = true; for (int i = 0; i < list.length(); i++) urls.add(new URL(base, list.getString(i)).toString()); }
                         }
                     } catch (Exception ignored) { }
                 }
                 int missing = 0;
                 for (String u : urls) if (cache.find(u) == null) missing++;
                 final int miss = missing;
-                final String kind = eng.isEmpty() && !urls.isEmpty() ? "Construct" : eng;
+                final String kind = construct ? "Construct" : eng;
+                final boolean found = hadList || construct;
                 a.runOnUiThread(() -> {
                     look.dismiss();
-                    if (urls.isEmpty()) {
+                    if (!found && miss == 0) {
                         new AlertDialog.Builder(a).setTitle("No content list found")
                             .setMessage("This game doesn't publish a list of its files that the app understands yet. "
                                 + "Use \"Add missing files while I play\" instead, and send a debug report so support can be added.")
@@ -81,7 +88,7 @@ final class WholeGame {
                         return;
                     }
                     new AlertDialog.Builder(a).setTitle("Download whole game")
-                        .setMessage((kind.isEmpty() ? "" : kind + " game. ") + "The content list has " + urls.size() + " files; "
+                        .setMessage((found ? "" : "No full content list was found, only the page's own scripts. ") + (kind.isEmpty() ? "" : kind + " game. ") + "The list has " + urls.size() + " files; "
                             + (urls.size() - miss) + " are already saved.\n\nDownload the other " + miss
                             + " now? This needs internet and can take a few hundred MB. You can keep playing meanwhile.")
                         .setPositiveButton("Download", (d, w) -> download(a, cache, new ArrayList<>(urls), pageUrl, ua, done))

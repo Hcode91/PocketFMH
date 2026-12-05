@@ -37,6 +37,18 @@ public class WebGamePlayerActivity extends Activity {
     ScriptHandler vwHandler;
     boolean vwViaDocStart;
     String vwScript = "";
+    NoServiceWorker.Handler swRoute;
+
+    WebResourceResponse intercept(WebResourceRequest r, String via) {
+        String u = r.getUrl().toString();
+        dbg.request(u);
+        WebResourceResponse off = AdBlock.offline(r.getUrl());
+        if (off != null) { dbg.add(via + "OFFLINE STAND-IN", u); return off; }
+        if (adsOff) { WebResourceResponse ad = AdBlock.intercept(r.getUrl()); if (ad != null) { dbg.add(via + "AD FILTER", u); return ad; } }
+        WebResourceResponse x = cache.handle(r, ua, topUp);
+        if (x == null && u.startsWith("http")) dbg.add(via + (topUp ? "NOT SAVED (fetch failed)" : "NOT IN SAVED COPY"), r.getMethod() + " " + u);
+        return x;
+    }
 
     int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
 
@@ -78,6 +90,11 @@ public class WebGamePlayerActivity extends Activity {
         double aspect = Math.max(dm.widthPixels, dm.heightPixels) / (double) Math.min(dm.widthPixels, dm.heightPixels);
         vw = prefs.getInt("vw_" + game.id, (int) Math.round(720 * aspect));
         applyViewport();
+        // The game must load everything from the saved copy, not from a service worker's hidden cache.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            WebViewCompat.addDocumentStartJavaScript(web, NoServiceWorker.JS, Collections.singleton("*"));
+        swRoute = r -> intercept(r, "SERVICE WORKER ");
+        NoServiceWorker.route(swRoute);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.setWebChromeClient(new WebChromeClient() {
@@ -87,16 +104,7 @@ public class WebGamePlayerActivity extends Activity {
             }
         });
         web.setWebViewClient(new WebViewClient() {
-            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                String u = r.getUrl().toString();
-                dbg.request(u);
-                WebResourceResponse off = AdBlock.offline(r.getUrl());
-                if (off != null) { dbg.add("OFFLINE STAND-IN", u); return off; }
-                if (adsOff) { WebResourceResponse ad = AdBlock.intercept(r.getUrl()); if (ad != null) { dbg.add("AD FILTER", u); return ad; } }
-                WebResourceResponse x = cache.handle(r, ua, topUp);
-                if (x == null && u.startsWith("http")) dbg.add(topUp ? "NOT SAVED (fetch failed)" : "NOT IN SAVED COPY", r.getMethod() + " " + u);
-                return x;
-            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return intercept(r, ""); }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String sch = r.getUrl().getScheme();
                 return !("http".equals(sch) || "https".equals(sch));
@@ -109,7 +117,7 @@ public class WebGamePlayerActivity extends Activity {
                 dbg.add("HTTP " + resp.getStatusCode() + (r.isForMainFrame() ? " (page)" : ""), String.valueOf(r.getUrl()));
             }
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
-                if (!vwViaDocStart) v.evaluateJavascript(vwScript, null);
+                if (!vwViaDocStart) { v.evaluateJavascript(vwScript, null); v.evaluateJavascript(NoServiceWorker.JS, null); }
             }
         });
 
@@ -216,6 +224,7 @@ public class WebGamePlayerActivity extends Activity {
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override protected void onDestroy() {
+        NoServiceWorker.release(swRoute);
         if (fit != null) fit.stop();
         if (topUp && cache != null) cache.save();
         if (web != null) { web.loadUrl("about:blank"); web.destroy(); web = null; }

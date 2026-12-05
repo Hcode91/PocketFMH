@@ -18,6 +18,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.*;
 import android.widget.*;
+import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import java.util.*;
@@ -218,31 +219,9 @@ public class FlashBrowserActivity extends Activity {
                 return false;
             }
         });
+        NoServiceWorker.route(swRoute);
         web.setWebViewClient(new WebViewClient() {
-            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                Uri u = r.getUrl();
-                if (FlashWeb.HOST.equals(u.getHost())) return FlashWeb.serve(FlashBrowserActivity.this, u);
-                dbg.request(u.toString());
-                noteUnity(r);
-                // While saving a game on its own page, portal helper code (like CrazyGames') would switch itself off
-                // because the portal isn't around it, and the game would wait for it forever. Use the offline stand-in.
-                if (rec != null) {
-                    WebResourceResponse off = AdBlock.offline(u);
-                    if (off != null) { dbg.add("OFFLINE STAND-IN", u.toString()); return off; }
-                }
-                String path = u.getPath() == null ? "" : u.getPath().toLowerCase(Locale.ROOT);
-                if (path.endsWith(".swf")) {
-                    try { if (r.getRequestHeaders() != null) seenHeaders.put(u.toString(), new java.util.HashMap<>(r.getRequestHeaders())); } catch (Throwable ignored) { }
-                    note(u.toString(), "");
-                }
-                if (adsOff && !safe) {
-                    WebResourceResponse ad = AdBlock.intercept(u);
-                    if (ad != null) { dbg.add(ad.getStatusCode() == 200 ? "AD SCRIPT REPLACED" : "AD BLOCKED", u.toString()); return ad; }
-                }
-                WebCache rc = rec;
-                if (rc != null) { WebResourceResponse x = rc.handle(r, uaStr, true); if (x != null) return x; }
-                return null;
-            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return intercept(r); }
 
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String sch = r.getUrl().getScheme();
@@ -338,6 +317,41 @@ public class FlashBrowserActivity extends Activity {
         beginRecording(url);
     }
 
+    WebResourceResponse intercept(WebResourceRequest r) {
+        Uri u = r.getUrl();
+        if (FlashWeb.HOST.equals(u.getHost())) return FlashWeb.serve(FlashBrowserActivity.this, u);
+        dbg.request(u.toString());
+        noteUnity(r);
+        // While saving a game on its own page, portal helper code (like CrazyGames') would switch itself off
+        // because the portal isn't around it, and the game would wait for it forever. Use the offline stand-in.
+        if (rec != null) {
+            WebResourceResponse off = AdBlock.offline(u);
+            if (off != null) { dbg.add("OFFLINE STAND-IN", u.toString()); return off; }
+        }
+        String path = u.getPath() == null ? "" : u.getPath().toLowerCase(Locale.ROOT);
+        if (path.endsWith(".swf")) {
+            try { if (r.getRequestHeaders() != null) seenHeaders.put(u.toString(), new java.util.HashMap<>(r.getRequestHeaders())); } catch (Throwable ignored) { }
+            note(u.toString(), "");
+        }
+        if (adsOff && !safe) {
+            WebResourceResponse ad = AdBlock.intercept(u);
+            if (ad != null) { dbg.add(ad.getStatusCode() == 200 ? "AD SCRIPT REPLACED" : "AD BLOCKED", u.toString()); return ad; }
+        }
+        WebCache rc = rec;
+        if (rc != null) { WebResourceResponse x = rc.handle(r, uaStr, true); if (x != null) return x; }
+        return null;
+    }
+
+    ScriptHandler swOffHandler;
+    final NoServiceWorker.Handler swRoute = this::intercept;
+
+    /** While saving, service workers are turned off so every file the game loads passes through the recorder. */
+    void serviceWorkersOff(boolean off) {
+        if (off && swOffHandler == null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            swOffHandler = WebViewCompat.addDocumentStartJavaScript(web, NoServiceWorker.JS, Collections.singleton("*"));
+        else if (!off && swOffHandler != null) { swOffHandler.remove(); swOffHandler = null; }
+    }
+
     void beginRecording(String url) {
         new AlertDialog.Builder(this).setTitle("Save this game for offline")
             .setMessage("The page will reload. Then play the game for a minute or two, going through the menus and the first levels, so every file it needs is stored. Tap Stop when you're done.\n\nOnline games, and games that need a login or server, won't work offline.")
@@ -353,6 +367,7 @@ public class FlashBrowserActivity extends Activity {
                 };
                 rec = c;
                 recBtn.setText("● 0 files · Stop");
+                serviceWorkersOff(true);
                 web.loadUrl(url);
             }).setNegativeButton("Cancel", null).show();
     }
@@ -360,6 +375,7 @@ public class FlashBrowserActivity extends Activity {
     void stopRecording() {
         final WebCache rc = rec;
         rec = null;
+        serviceWorkersOff(false);
         recBtn.setText("Offline save");
         if (rc == null) return;
         rc.save();
@@ -671,6 +687,7 @@ public class FlashBrowserActivity extends Activity {
                 recId = id;
                 recPage = page;
                 unitySaving = true;
+                serviceWorkersOff(true);
                 web.loadUrl(page);
                 ui.postDelayed(() -> finishUnity(c, id, page, title, og, progress), 15000);
             });
@@ -680,6 +697,7 @@ public class FlashBrowserActivity extends Activity {
     void finishUnity(WebCache c, String id, String page, String title, String og, AlertDialog progress) {
         if (rec == c) rec = null;
         unitySaving = false;
+        serviceWorkersOff(false);
         c.save();
         try { progress.dismiss(); } catch (Exception ignored) { }
         Bitmap shot = null;
@@ -774,6 +792,7 @@ public class FlashBrowserActivity extends Activity {
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override protected void onDestroy() {
+        NoServiceWorker.release(swRoute);
         ui.removeCallbacksAndMessages(null);
         if (fit != null) fit.stop();
         WebCache rc = rec;
