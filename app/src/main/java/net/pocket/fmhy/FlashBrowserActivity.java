@@ -262,6 +262,13 @@ public class FlashBrowserActivity extends Activity {
                         return true;
                     }
                 }
+                if (r.isForMainFrame()) {
+                    if (AdBlock.adOnlyPage(r.getUrl())) { dbg.add("NAVIGATION BLOCKED (ad or tracker page, after a tap)", r.getUrl().toString()); return true; }
+                    String cur = v.getUrl();
+                    String curHost = cur == null ? null : Uri.parse(cur).getHost();
+                    if (curHost != null && !Urls.sameSite(curHost, r.getUrl().getHost()))
+                        dbg.add("NAVIGATION to another site (tap " + r.hasGesture() + ")", r.getUrl().toString());
+                }
                 return !("http".equals(sch) || "https".equals(sch));
             }
 
@@ -274,6 +281,17 @@ public class FlashBrowserActivity extends Activity {
             }
 
             @Override public void onPageStarted(WebView v, String url, Bitmap icon) {
+                // Safety net: if an ad or tracker page still replaced the page (some ways of doing it never reach
+                // shouldOverrideUrlLoading), stop it and go straight back to the page you were on.
+                if (url != null && url.startsWith("http") && AdBlock.adOnlyPage(Uri.parse(url)) && goodPage != null
+                    && !Urls.sameSite(Uri.parse(goodPage).getHost(), Uri.parse(url).getHost())) {
+                    dbg.add("PAGE TAKEOVER UNDONE (ad or tracker replaced the page)", url);
+                    v.stopLoading();
+                    final String back = goodPage;
+                    v.post(() -> { if (web == null) return; if (web.canGoBack()) web.goBack(); else web.loadUrl(back); });
+                    return;
+                }
+                if (url != null && url.startsWith("http") && !AdBlock.adOnlyPage(Uri.parse(url))) goodPage = url;
                 dbg.clearForPage(url);
                 synchronized (found) { found.clear(); }
                 if (!unitySaving) { unity.clear(); unityReferer.clear(); frameDocs.clear(); }
@@ -381,6 +399,8 @@ public class FlashBrowserActivity extends Activity {
     }
 
     ScriptHandler swOffHandler;
+    /** Last real page shown (not an ad or tracker page), to return to if one takes over. */
+    volatile String goodPage;
     final NoServiceWorker.Handler swRoute = this::intercept;
 
     /** While saving, service workers are turned off so every file the game loads passes through the recorder. */

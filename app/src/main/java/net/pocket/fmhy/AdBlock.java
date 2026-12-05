@@ -39,6 +39,11 @@ final class AdBlock {
         if (blockedHost(host)) return true;
         if (host.endsWith("googlesyndication.com") || host.endsWith("doubleclick.net") || host.endsWith("adtrafficquality.google")
             || host.endsWith("googleadservices.com") || host.equals("imasdk.googleapis.com")) return true;
+        // Analytics and ad-matching frames (Yandex Metrika, cookie-sync and pixel pages of any ad company).
+        if (host.startsWith("mc.yandex.") || host.endsWith("webvisor.org") || host.endsWith("safeframe.googlesyndication.com")) return true;
+        String hp = host + path;
+        if (hp.matches(".*(cookie[-_]?sync|usersync|user[-_]sync|/sync[-_]?iframe|/cksync|/getuid|/pixel(\\?|/|\\.gif|$)|/match\\.html|/cs(\\?|$)|/usync|/dsp_match|/pug(\\?|$)|/setuid|/ecm3|/iu3).*")
+            || host.matches("^(cs|cm|sync|csync|ssum|dsum|match|pixel|usersync|ups|ib|ssbsync)[-.].*")) return true;
         if ((host.endsWith("google.com") || host.matches(".*google\\.[a-z.]+$"))
             && (path.startsWith("/recaptcha/api2/aframe") || path.startsWith("/recaptcha/api2/bframe") || path.startsWith("/pagead/")
                 || path.startsWith("/ads/") || path.startsWith("/rmkt/") || path.startsWith("/ccm/") || path.startsWith("/aclk"))) return true;
