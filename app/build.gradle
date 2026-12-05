@@ -1,6 +1,6 @@
 plugins { id 'com.android.application' }
 android { namespace 'net.pocket.fmhy'; compileSdk 35
- defaultConfig { applicationId 'net.pocket.fmhy'; minSdk 23; targetSdk 34; versionCode 36; versionName '1.8.1' }
+ defaultConfig { applicationId 'net.pocket.fmhy'; minSdk 23; targetSdk 34; versionCode 37; versionName '1.8.2' }
  signingConfigs { pocket { if (System.getenv('KEYSTORE_FILE')) { storeFile file(System.getenv('KEYSTORE_FILE')); storePassword System.getenv('KEYSTORE_PASSWORD'); keyAlias 'pocket'; keyPassword System.getenv('KEYSTORE_PASSWORD') } } }
  buildTypes { debug { if (System.getenv('KEYSTORE_FILE')) signingConfig signingConfigs.pocket } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
