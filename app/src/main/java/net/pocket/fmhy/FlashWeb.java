@@ -65,6 +65,37 @@ final class FlashWeb {
         return respond("text/plain", 404, "Not Found", new ByteArrayInputStream(new byte[0]));
     }
 
+    /**
+     * Folder of a site's own copy of Ruffle, keyed by the page's host. Sites that ship their own (often older)
+     * Ruffle still read the app's publicPath, so their version-specific parts are asked of ruffle.local.
+     */
+    static final java.util.concurrent.ConcurrentHashMap<String, String> siteRuffle = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Call for every request: remembers where a page's own ruffle.js lives. */
+    static void noteSiteRuffle(Uri u) {
+        String path = u.getPath();
+        if (path == null || HOST.equals(u.getHost()) || !path.endsWith("/ruffle.js")) return;
+        String s = u.toString();
+        int q = s.indexOf('?');
+        if (q >= 0) s = s.substring(0, q);
+        siteRuffle.put("last", s.substring(0, s.lastIndexOf('/') + 1));
+    }
+
+    /** Fetches a Ruffle part from the site's own Ruffle folder, for parts the app's copy doesn't have. */
+    private static WebResourceResponse fromSite(String path) {
+        String base = siteRuffle.get("last");
+        if (base == null || path.contains("..")) return null;
+        try {
+            java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(base + path.substring(1)).openConnection();
+            h.setConnectTimeout(15000);
+            h.setReadTimeout(60000);
+            h.setRequestProperty("User-Agent", DESKTOP_UA);
+            h.setRequestProperty("Referer", base);
+            if (h.getResponseCode() != 200) { h.disconnect(); return null; }
+            return respond(mime(path), 200, "OK", h.getInputStream());
+        } catch (Exception e) { return null; }
+    }
+
     static WebResourceResponse serve(Context c, Uri uri) {
         String path = uri.getPath() == null ? "/" : uri.getPath();
         try {
@@ -81,6 +112,8 @@ final class FlashWeb {
             if (asset.contains("..")) throw new IOException("bad path");
             return respond(mime(path), 200, "OK", c.getAssets().open(asset));
         } catch (IOException e) {
+            WebResourceResponse site = path.startsWith("/games/") ? null : fromSite(path);
+            if (site != null) return site;
             return respond("text/plain", 404, "Not Found", new ByteArrayInputStream(new byte[0]));
         }
     }

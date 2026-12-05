@@ -391,7 +391,8 @@ public class FlashCatalogActivity extends Activity {
         sniff.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
-                if (FlashWeb.HOST.equals(u.getHost())) return FlashWeb.serve(FlashCatalogActivity.this, u);
+                FlashWeb.noteSiteRuffle(u);
+        if (FlashWeb.HOST.equals(u.getHost())) return FlashWeb.serve(FlashCatalogActivity.this, u);
                 String path = u.getPath() == null ? "" : u.getPath().toLowerCase(Locale.ROOT);
                 if (path.endsWith(".swf")) {
                     try { if (r.getRequestHeaders() != null) seenHeaders.put(u.toString(), new HashMap<>(r.getRequestHeaders())); } catch (Throwable ignored) { }

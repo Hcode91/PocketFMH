@@ -319,6 +319,7 @@ public class FlashBrowserActivity extends Activity {
 
     WebResourceResponse intercept(WebResourceRequest r) {
         Uri u = r.getUrl();
+        FlashWeb.noteSiteRuffle(u);
         if (FlashWeb.HOST.equals(u.getHost())) return FlashWeb.serve(FlashBrowserActivity.this, u);
         dbg.request(u.toString());
         noteUnity(r);
