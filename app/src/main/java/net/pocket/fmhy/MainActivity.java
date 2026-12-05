@@ -848,13 +848,15 @@ public class MainActivity extends Activity {
 
     void openAddress() {
         input("Open a Flash site", "https://…", "https://", "Open", s -> {
-            if (s.isEmpty() || s.equals("https://")) return;
-            openFlashSite(s.startsWith("http") ? s : "https://" + s);
+            String u = Urls.clean(s);
+            if (u.isEmpty()) return;
+            openFlashSite(u);
         });
     }
 
     void addFromLink() {
-        input("Add from a .swf link", "https://…/game.swf", "", "Download", s -> {
+        input("Add from a .swf link", "https://…/game.swf", "", "Download", raw -> {
+            String s = Urls.clean(raw);
             if (!s.startsWith("http")) { Toast.makeText(this, "Enter a full http(s) link", Toast.LENGTH_SHORT).show(); return; }
             Flashpoint.check(this, FlashLib.titleFromUrl(s), new String[]{s}, () -> downloadSwfLink(s));
         });

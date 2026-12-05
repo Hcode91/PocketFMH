@@ -281,6 +281,7 @@ public class FlashBrowserActivity extends Activity {
         });
 
         String url = getIntent().getStringExtra("url");
+        if (url != null && url.matches("(?i)^https?:?/.*")) url = Urls.clean(url);
         web.loadUrl(url == null || url.isEmpty() ? "https://flashmuseum.net/" : url);
     }
 

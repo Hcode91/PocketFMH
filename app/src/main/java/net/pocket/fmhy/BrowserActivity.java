@@ -112,6 +112,7 @@ public class BrowserActivity extends Activity {
 
         setup(web);
         String url = getIntent().getStringExtra("url");
+        if (url != null && url.matches("(?i)^https?:?/.*")) url = Urls.clean(url);
         if (url == null || url.isEmpty()) url = "https://fmhy.net/";
         web.loadUrl(url);
     }
@@ -136,8 +137,8 @@ public class BrowserActivity extends Activity {
         s = s.trim();
         if (s.isEmpty()) return;
         String url;
-        if (s.matches("(?i)^[a-z][a-z0-9+.-]*://.*")) url = s;
-        else if (!s.contains(" ") && s.contains(".")) url = "https://" + s;
+        if (s.matches("(?i)^[a-z][a-z0-9+.-]*://.*") || s.matches("(?i)^https?:?/.*")) url = Urls.clean(s);
+        else if (!s.contains(" ") && s.contains(".")) url = Urls.clean(s);
         else url = "https://duckduckgo.com/?q=" + Uri.encode(s);
         web.loadUrl(url);
         addr.clearFocus();
