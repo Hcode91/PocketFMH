@@ -224,6 +224,12 @@ public class FlashBrowserActivity extends Activity {
                 if (FlashWeb.HOST.equals(u.getHost())) return FlashWeb.serve(FlashBrowserActivity.this, u);
                 dbg.request(u.toString());
                 noteUnity(r);
+                // While saving a game on its own page, portal helper code (like CrazyGames') would switch itself off
+                // because the portal isn't around it, and the game would wait for it forever. Use the offline stand-in.
+                if (rec != null) {
+                    WebResourceResponse off = AdBlock.offline(u);
+                    if (off != null) { dbg.add("OFFLINE STAND-IN", u.toString()); return off; }
+                }
                 String path = u.getPath() == null ? "" : u.getPath().toLowerCase(Locale.ROOT);
                 if (path.endsWith(".swf")) {
                     try { if (r.getRequestHeaders() != null) seenHeaders.put(u.toString(), new java.util.HashMap<>(r.getRequestHeaders())); } catch (Throwable ignored) { }
