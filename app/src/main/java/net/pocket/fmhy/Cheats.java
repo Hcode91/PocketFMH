@@ -40,12 +40,12 @@ final class Cheats {
 
     Cheats(SharedPreferences prefs, String id) { this.prefs = prefs; this.id = id; }
 
-    /** Saved games are cut off from the internet unless the player allows it (progress stays on the phone). */
-    boolean blocked() { return prefs.getBoolean("offline_" + id, true); }
+    /** Saved games may use the internet unless cut off here (Cheats asks for this first). New key: earlier settings are ignored. */
+    boolean blocked() { return prefs.getBoolean("cutoff_" + id, false); }
     /** Publish names hidden inside the game's script wrappers so Value search can reach them (on unless turned off). */
     boolean expose() { return prefs.getBoolean("expose_" + id, true); }
     void setExpose(boolean b) { prefs.edit().putBoolean("expose_" + id, b).apply(); }
-    void setBlocked(boolean b) { prefs.edit().putBoolean("offline_" + id, b).apply(); }
+    void setBlocked(boolean b) { prefs.edit().putBoolean("cutoff_" + id, b).apply(); }
     long offset() { return prefs.getLong("timeoff_" + id, 0); }
     void addOffset(long ms) { prefs.edit().putLong("timeoff_" + id, offset() + ms).apply(); }
     boolean gems() { return prefs.getBoolean("gems_" + id, false); }
@@ -201,7 +201,7 @@ final class Cheats {
             boolean online = phoneOnline(a);
             AlertDialog.Builder d = new AlertDialog.Builder(a).setTitle("Cheats need offline play")
                 .setMessage((online ? "Your phone is online. " : "Your phone is offline. ")
-                    + "You allowed this game online. So its servers never see your changes (they could overwrite or flag your progress), cheats only work with it cut off from the internet again. Your progress is kept on the phone either way.\n\n"
+                    + "So the game's servers never see your changes (they could overwrite or flag your progress), cheats only work with this game cut off from the internet. Your progress is kept on the phone either way.\n\n"
                     + "Blocking stops this game reaching the internet, whatever your phone's connection. Android doesn't let apps turn off your phone's Wi-Fi or data, "
                     + "but you can do that too from the internet panel.")
                 .setPositiveButton("Block internet for this game", (x, w) -> { setBlocked(true); changed.reload(); show(a, changed); })

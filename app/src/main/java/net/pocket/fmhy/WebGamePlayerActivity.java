@@ -189,7 +189,7 @@ public class WebGamePlayerActivity extends Activity {
         controls.releaseAll();
         String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", "Make game smaller", "Make game larger",
             adsOff ? "Ads: blocked (tap to allow)" : "Ads: allowed (tap to block)",
-            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Download whole game (all levels)…", "Cheats & offline…" + (cheats.blocked() ? "" : " (game is online)"), "Restart game", "Back to library", "Debug report (share with Claude)"};
+            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Download whole game (all levels)…", "Cheats…" + (cheats.blocked() ? " (offline)" : ""), "Restart game", "Back to library", "Debug report (share with Claude)"};
         new AlertDialog.Builder(this).setTitle(game.title).setItems(items, (d, w) -> {
             if (w == 0) chooseLayout();
             else if (w == 1) { opacity = opacity >= 90 ? 20 : opacity + 20; prefs.edit().putInt("flashOpacity", opacity).apply(); buildPad(); controls.setOpacity(opacity); }
