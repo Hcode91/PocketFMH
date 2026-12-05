@@ -104,10 +104,23 @@ final class AdBlock {
         + "addInitCallback:function(cb){try{cb&&cb({})}catch(e){}}};"
         + "window.CrazyGames=window.CrazyGames||{};window.CrazyGames.SDK=deep(sdk);})();";
 
-    /** For offline play: the CrazyGames SDK is always answered with the offline version. */
+    /**
+     * GameMonetize's ad SDK (old and new addresses): the game calls sdk.showBanner() for an ad and waits for
+     * SDK_GAME_START; the stand-in skips the ad and sends it at once. Its preloader and stats script do nothing.
+     */
+    static WebResourceResponse gameMonetize(String host, String url) {
+        if (!(host.equals("api.gamemonetize.com") || host.equals("html5.api.gamemonetize.com") || host.equals("gamemonetize.com"))) return null;
+        if (url.contains("sdk_preload") || url.contains("/ga.js")) return js("");
+        if (url.contains("sdk")) return js(GAMEMONETIZE);
+        return null;
+    }
+
+    /** For offline play: the CrazyGames SDK is always answered with the offline version, and GameMonetize ads are skipped. */
     static WebResourceResponse offline(Uri u) {
         String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
         String url = u.toString().toLowerCase(Locale.ROOT);
+        WebResourceResponse gm = gameMonetize(host, url);
+        if (gm != null) return gm;
         if ((host.equals("sdk.crazygames.com") && url.contains(".js")) || url.contains("crazygames-sdk")) return js(CRAZY_OFFLINE);
         return null;
     }
@@ -150,7 +163,8 @@ final class AdBlock {
         if (url.contains("poki-sdk") || host.equals("game-cdn.poki.com") && url.contains("/scripts/")) return js(POKI);
         // CrazyGames: the real SDK is kept (games need its settings, saves and user calls); its ads fail because the ad networks below are blocked.
         if (host.equals("html5.api.gamedistribution.com") && url.contains(".js")) return js(GD);
-        if (host.equals("html5.api.gamemonetize.com") && url.contains("sdk")) return js(GAMEMONETIZE);
+        WebResourceResponse gm = gameMonetize(host, url);
+        if (gm != null) return gm;
         if (url.contains("adsbygoogle.js")) return js(H5ADS);
         if (blockedHost(host)) return refuse();
         return null;
