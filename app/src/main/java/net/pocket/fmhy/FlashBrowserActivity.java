@@ -59,6 +59,11 @@ public class FlashBrowserActivity extends Activity {
     boolean bootViaDocStart;
     androidx.webkit.ScriptHandler bootHandler;
     final DebugLog dbg = new DebugLog();
+    // Unity WebGL builds seen on this page: kind (loader, framework, data, wasm) -> address, and documents loaded in frames
+    final java.util.concurrent.ConcurrentHashMap<String, String> unity = new java.util.concurrent.ConcurrentHashMap<>();
+    final java.util.concurrent.ConcurrentHashMap<String, String> unityReferer = new java.util.concurrent.ConcurrentHashMap<>();
+    final java.util.List<String> frameDocs = java.util.Collections.synchronizedList(new ArrayList<>());
+    boolean unitySaving;
     boolean safe, desktopUa = true;
     final int bg = 0xFF090C16, panel = 0xFF151A2C, accent = 0xFF35E8DA, fg = 0xFFFFFFFF, muted = 0xFFA3A9C2;
 
@@ -218,6 +223,7 @@ public class FlashBrowserActivity extends Activity {
                 Uri u = r.getUrl();
                 if (FlashWeb.HOST.equals(u.getHost())) return FlashWeb.serve(FlashBrowserActivity.this, u);
                 dbg.request(u.toString());
+                noteUnity(r);
                 String path = u.getPath() == null ? "" : u.getPath().toLowerCase(Locale.ROOT);
                 if (path.endsWith(".swf")) {
                     try { if (r.getRequestHeaders() != null) seenHeaders.put(u.toString(), new java.util.HashMap<>(r.getRequestHeaders())); } catch (Throwable ignored) { }
@@ -249,6 +255,7 @@ public class FlashBrowserActivity extends Activity {
             @Override public void onPageStarted(WebView v, String url, Bitmap icon) {
                 dbg.clearForPage(url);
                 synchronized (found) { found.clear(); }
+                if (!unitySaving) { unity.clear(); unityReferer.clear(); frameDocs.clear(); }
                 ogImage = "";
                 runOnUiThread(() -> { save.setVisibility(View.GONE); save.setText("Save game"); });
                 addr.setText(url);
@@ -473,7 +480,7 @@ public class FlashBrowserActivity extends Activity {
     void refreshButton() {
         int n;
         synchronized (found) { n = found.size(); }
-        if (n > 0) {
+        if (n > 0 || unityReady()) {
             save.setVisibility(View.VISIBLE);
             save.setText(n > 1 ? "Save game (" + n + ")" : "Save game");
         }
@@ -499,9 +506,163 @@ public class FlashBrowserActivity extends Activity {
         });
     }
 
+    // ---------------------------------------------------------------- Unity WebGL games
+
+    static final java.util.regex.Pattern UNITY_FILE = java.util.regex.Pattern.compile(
+        "(?i).*?\\.(loader\\.js|framework\\.js|data|wasm)(\\.br|\\.gz|\\.unityweb)?$");
+
+    /** Notes Unity build files and the frame documents that may have loaded them. Network thread. */
+    void noteUnity(WebResourceRequest r) {
+        try {
+            Uri u = r.getUrl();
+            String path = u.getPath() == null ? "" : u.getPath();
+            Map<String, String> h = r.getRequestHeaders();
+            String accept = h == null ? "" : String.valueOf(h.get("Accept"));
+            if (!r.isForMainFrame() && accept.contains("text/html") && frameDocs.size() < 60) frameDocs.add(u.toString());
+            java.util.regex.Matcher m = UNITY_FILE.matcher(path);
+            if (!m.matches()) return;
+            String kind = m.group(1).toLowerCase(Locale.ROOT);
+            kind = kind.startsWith("loader") ? "loader" : kind.startsWith("framework") ? "framework" : kind;
+            if (kind.equals("data") && !path.contains("/Build/") && !path.toLowerCase(Locale.ROOT).contains("build")) return;
+            boolean isNew = unity.put(kind, u.toString()) == null;
+            String ref = h == null ? null : h.get("Referer");
+            if (ref != null) unityReferer.put(kind, ref);
+            if (isNew) { dbg.add("UNITY " + kind, u.toString()); runOnUiThread(this::refreshButton); }
+        } catch (Exception ignored) { }
+    }
+
+    boolean unityReady() { return unity.containsKey("loader") && unity.containsKey("data") && unity.containsKey("wasm"); }
+
+    /** The page that starts the Unity game: the latest frame document from the same site as the loader's Referer. */
+    String unityPage() {
+        String ref = unityReferer.containsKey("loader") ? unityReferer.get("loader") : unityReferer.get("framework");
+        String refOrigin = ref == null ? "" : originOf(ref);
+        String best = null;
+        synchronized (frameDocs) {
+            for (int i = frameDocs.size() - 1; i >= 0; i--) {
+                String d = frameDocs.get(i);
+                if (!refOrigin.isEmpty() && originOf(d).equals(refOrigin)) { best = d; break; }
+            }
+        }
+        if (best == null && ref != null && Uri.parse(ref).getPath() != null && Uri.parse(ref).getPath().length() > 1) best = ref;
+        if (best == null) best = web.getUrl();
+        return best;
+    }
+
+    void saveUnity() {
+        final String page = unityPage();
+        final LinkedHashMap<String, String> files = new LinkedHashMap<>();
+        for (String k : new String[]{"loader", "framework", "wasm", "data"}) if (unity.containsKey(k)) files.put(k, unity.get(k));
+        final String title0 = FlashLib.cleanTitle(Flashpoint.cleanTitle(pageTitle.isEmpty() ? web.getTitle() : pageTitle));
+        final String og = ogImage;
+        final EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setText(title0.equals("Flash game") ? "" : title0);
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(e);
+        new AlertDialog.Builder(this).setTitle("Save this Unity game for offline play")
+            .setMessage("Downloads the game's files (often 20–100 MB), then opens the game once to collect the rest. Online-only games won't work offline.")
+            .setView(box)
+            .setPositiveButton("Download", (d, w) -> downloadUnity(page, files, e.getText().toString().trim().isEmpty() ? "Unity game" : e.getText().toString().trim(), og))
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    void downloadUnity(String page, LinkedHashMap<String, String> files, String title, String og) {
+        final String id = FlashLib.newId();
+        final WebCache c = new WebCache(WebCache.dir(this, id));
+        final AlertDialog progress = new AlertDialog.Builder(this).setTitle(title).setMessage("Starting download…")
+            .setCancelable(false).setNegativeButton("Cancel", null).show();
+        final boolean[] cancelled = {false};
+        progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> { cancelled[0] = true; progress.dismiss(); });
+        final String ua = uaStr;
+        dbg.add("UNITY SAVE", "page " + page);
+        new Thread(() -> {
+            HashMap<String, String> hdr = new HashMap<>();
+            hdr.put("Referer", page);
+            hdr.put("Origin", originOf(page));
+            String failed = null;
+            int i = 0;
+            for (Map.Entry<String, String> f : files.entrySet()) {
+                if (cancelled[0]) break;
+                i++;
+                final String label = "File " + i + " of " + files.size() + " (" + f.getKey() + ")";
+                runOnUiThread(() -> progress.setMessage(label + "…"));
+                WebCache.Meta m = c.fetch(f.getValue(), hdr, ua, (done, total) -> runOnUiThread(() ->
+                    progress.setMessage(label + "\n" + (done / 1048576) + (total > 0 ? " of " + (total / 1048576) : "") + " MB")));
+                if (m == null) { failed = f.getKey(); break; }
+            }
+            if (failed == null && !cancelled[0]) {
+                HashMap<String, String> ph = new HashMap<>();
+                String top = web == null ? "" : String.valueOf(web.getUrl());
+                ph.put("Referer", top);
+                if (c.fetch(page, ph, ua, null) == null) failed = "game page";
+            }
+            final String ff = failed;
+            runOnUiThread(() -> {
+                if (cancelled[0]) { WebCache.deleteTree(c.dir); return; }
+                if (ff != null) {
+                    progress.dismiss();
+                    WebCache.deleteTree(c.dir);
+                    new AlertDialog.Builder(this).setTitle("Download failed").setMessage("Couldn't download the " + ff + ". Make a debug report so it can be looked at.").setPositiveButton("OK", null).show();
+                    return;
+                }
+                progress.setMessage("Opening the game once to collect its other files…");
+                c.save();
+                rec = c;
+                recId = id;
+                recPage = page;
+                unitySaving = true;
+                web.loadUrl(page);
+                ui.postDelayed(() -> finishUnity(c, id, page, title, og, progress), 15000);
+            });
+        }).start();
+    }
+
+    void finishUnity(WebCache c, String id, String page, String title, String og, AlertDialog progress) {
+        if (rec == c) rec = null;
+        unitySaving = false;
+        c.save();
+        try { progress.dismiss(); } catch (Exception ignored) { }
+        Bitmap shot = null;
+        try {
+            shot = Bitmap.createBitmap(Math.max(1, web.getWidth()), Math.max(1, web.getHeight()), Bitmap.Config.ARGB_8888);
+            web.draw(new Canvas(shot));
+        } catch (Throwable t) { shot = null; }
+        FlashLib.Game g = new FlashLib.Game();
+        g.id = id;
+        g.kind = "web";
+        g.title = title;
+        g.pageUrl = page;
+        g.startUrl = page;
+        g.layout = "none";
+        g.added = System.currentTimeMillis();
+        ArrayList<FlashLib.Game> list = FlashLib.load(this);
+        list.add(g);
+        FlashLib.save(this, list);
+        final Bitmap fs = shot;
+        new Thread(() -> FlashLib.saveThumb(this, id, og, uaStr, fs)).start();
+        dbg.add("UNITY SAVED", c.count() + " files, " + (c.bytes / 1048576) + " MB");
+        new AlertDialog.Builder(this).setTitle("Saved “" + title + "”")
+            .setMessage(c.count() + " files, " + (c.bytes / 1048576) + " MB. It's in your Flash library tab and plays without the internet.")
+            .setPositiveButton("Play now", (d, w) -> startActivity(FlashLib.playIntent(this, g)))
+            .setNegativeButton("Later", null).show();
+    }
+
     void saveGame() {
         final ArrayList<String> urls;
         synchronized (found) { urls = new ArrayList<>(found.keySet()); }
+        if (urls.isEmpty() && unityReady()) { saveUnity(); return; }
+        if (!urls.isEmpty() && unityReady()) {
+            new AlertDialog.Builder(this).setTitle("Which game?").setItems(new String[]{"The Unity game on this page", "A Flash file on this page"}, (d, w) -> {
+                if (w == 0) saveUnity(); else saveFlash(urls);
+            }).show();
+            return;
+        }
+        saveFlash(urls);
+    }
+
+    void saveFlash(ArrayList<String> urls) {
         if (urls.isEmpty()) return;
         Collections.reverse(urls);
         String[] all = new String[urls.size() + 1];

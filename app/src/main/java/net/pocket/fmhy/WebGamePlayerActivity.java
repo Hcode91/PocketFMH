@@ -82,6 +82,8 @@ public class WebGamePlayerActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                WebResourceResponse off = AdBlock.offline(r.getUrl());
+                if (off != null) return off;
                 if (adsOff) { WebResourceResponse ad = AdBlock.intercept(r.getUrl()); if (ad != null) return ad; }
                 return cache.handle(r, ua, topUp);
             }

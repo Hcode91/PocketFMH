@@ -51,3 +51,7 @@ Before saving a game (Save game, Offline save, a game from a collected list, a `
 ## Debugging sites (v1.3)
 
 Both browsers' ⋮ menu has **Debug report**. It saves a text file plus a screenshot to Library › Debug reports and opens the share sheet. The report covers the page and settings, the page structure (frames, game elements, sizes, viewport), console messages, failed, blocked and replaced requests, and request counts by site. Cookies are never included. The game browser also has **Safe mode**, which reloads without the ad filter, Flash emulator and Fit game, to tell whether one of them is breaking a site, plus a desktop/mobile site switch.
+
+## Unity games offline (v1.4)
+
+When a page runs a Unity WebGL game (as on CrazyGames or Poki), the game browser's **Save game** downloads its build files (loader, framework, code and data) and its own page directly, then opens the game once to collect the rest. Saved games play from the phone with an offline CrazyGames SDK (no ads, saves kept locally). The recorder also unpacks Brotli, gzip and deflate responses so stored copies play back.

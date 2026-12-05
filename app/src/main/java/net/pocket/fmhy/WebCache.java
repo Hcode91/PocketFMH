@@ -142,6 +142,20 @@ final class WebCache {
         Meta have = find(url);
         if (have != null) return respond(have, r);
         if (!fetch || bytes > MAX_TOTAL) return null;
+        Meta m = fetch(url, r.getRequestHeaders(), ua, null);
+        if (m == null) return null;
+        if (m.html && r.isForMainFrame()) mainFrameHtml++;
+        return respond(m, r);
+    }
+
+    interface Progress { void bytes(long done, long total); }
+
+    /**
+     * Downloads one address into the store and returns its entry (or null on failure). Compressed answers
+     * (Brotli, as Unity builds are often served, gzip, deflate) are unpacked, because a page reading the
+     * stored copy later can't unpack them itself.
+     */
+    Meta fetch(String url, Map<String, String> headers, String ua, Progress progress) {
         try {
             String cur = url;
             HttpURLConnection c = null;
@@ -150,14 +164,14 @@ final class WebCache {
                 c = (HttpURLConnection) new URL(cur).openConnection();
                 c.setInstanceFollowRedirects(false);
                 c.setConnectTimeout(15000);
-                c.setReadTimeout(30000);
+                c.setReadTimeout(60000);
                 c.setRequestProperty("User-Agent", ua);
-                if (r.getRequestHeaders() != null) for (Map.Entry<String, String> e : r.getRequestHeaders().entrySet()) {
+                if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
                     String k = e.getKey();
                     if (k.equalsIgnoreCase("Range") || k.equalsIgnoreCase("Host") || k.equalsIgnoreCase("Accept-Encoding") || k.equalsIgnoreCase("Cookie")
                         || k.equalsIgnoreCase("If-None-Match") || k.equalsIgnoreCase("If-Modified-Since") || k.equalsIgnoreCase("User-Agent")
                         || k.equalsIgnoreCase("Connection") || k.toLowerCase(Locale.ROOT).startsWith("sec-ch-ua")) continue;
-                    c.setRequestProperty(k, e.getValue());
+                    if (e.getValue() != null && !e.getValue().isEmpty()) c.setRequestProperty(k, e.getValue());
                 }
                 String ck = CookieManager.getInstance().getCookie(cur);
                 if (ck != null && !ck.isEmpty()) c.setRequestProperty("Cookie", ck);
@@ -174,31 +188,47 @@ final class WebCache {
             String enc = "";
             java.util.regex.Matcher cm = java.util.regex.Pattern.compile("charset=([\\w-]+)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(ct);
             if (cm.find()) enc = cm.group(1);
+            String ce = c.getHeaderField("Content-Encoding");
+            ce = ce == null ? "" : ce.trim().toLowerCase(Locale.ROOT);
+            long declared = c.getContentLengthLong();
             String name = sha1(key(url));
             File f = new File(dir, name);
-            long total = 0;
-            try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(f)) {
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    out.write(buf, 0, n);
-                    total += n;
-                    if (total > MAX_FILE) throw new IOException("too big");
+            long total = 0, raw = 0;
+            try (InputStream rawIn = c.getInputStream()) {
+                final long[] counted = {0};
+                InputStream counting = new java.io.FilterInputStream(rawIn) {
+                    @Override public int read(byte[] b, int off, int len) throws IOException { int n = super.read(b, off, len); if (n > 0) counted[0] += n; return n; }
+                    @Override public int read() throws IOException { int v = super.read(); if (v >= 0) counted[0]++; return v; }
+                };
+                InputStream in = ce.contains("br") ? new org.brotli.dec.BrotliInputStream(counting)
+                    : ce.contains("gzip") ? new java.util.zip.GZIPInputStream(counting)
+                    : ce.contains("deflate") ? new java.util.zip.InflaterInputStream(counting) : counting;
+                try (OutputStream out = new FileOutputStream(f)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    long lastTick = 0;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                        total += n;
+                        if (total > MAX_FILE) throw new IOException("too big");
+                        if (progress != null && counted[0] - lastTick > 256 * 1024) { lastTick = counted[0]; progress.bytes(counted[0], declared); }
+                    }
                 }
+                raw = counted[0];
             } catch (IOException e) { f.delete(); c.disconnect(); return null; }
             c.disconnect();
+            if (progress != null) progress.bytes(raw, declared);
             Meta m = new Meta();
             m.url = url; m.mime = mime; m.enc = enc; m.file = name; m.size = total;
             m.html = mime.equals("text/html") || mime.equals("application/xhtml+xml");
             put(m);
-            if (m.html && r.isForMainFrame()) mainFrameHtml++;
             if (!cur.equals(url)) {
                 Meta m2 = new Meta();
                 m2.url = cur; m2.mime = mime; m2.enc = enc; m2.file = name; m2.size = 0; m2.html = m.html;
                 put(m2);
             }
             if (onChange != null) onChange.run();
-            return respond(m, r);
+            return m;
         } catch (Exception e) { return null; }
     }
 

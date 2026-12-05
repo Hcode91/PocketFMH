@@ -48,7 +48,7 @@ final class AdBlock {
         + "rewardedBreak:function(cb){try{cb&&cb()}catch(e){}return P(true)},displayAd:n,destroyAd:n,captureError:n,happyTime:n,muteAd:n,setDebug:n,"
         + "setDebugTouchOverlayController:n,enableEventTracking:n,setPlayerAge:n,logError:n,measure:n,sendHighscore:n,isAdBlocked:function(){return false},"
         + "getUserId:function(){return P('')},shareableURL:function(){return P('')},getURLParam:function(k){try{return new URLSearchParams(location.search).get(k)||''}catch(e){return ''}}};"
-        + "try{window.PokiSDK=new Proxy(window.PokiSDK,{get:function(t,k){if(k in t)return t[k];if(k==='then')return undefined;return function(){return P()}}})}catch(e){}})();";
+        + "try{window.PokiSDK=new Proxy(window.PokiSDK,{get:function(t,k){if(k in t)return t[k];if(typeof k==='symbol'||k==='then'||k==='toJSON'||k==='nodeType')return undefined;return function(){return P()}}})}catch(e){}})();";
 
     static final String CRAZY = "(function(){" + N
         + "var ad={requestAd:function(t,cb){cb=cb||{};try{cb.adStarted&&cb.adStarted()}catch(e){}try{cb.adFinished&&cb.adFinished()}catch(e){}},hasAdblock:function(){return P(false)},"
@@ -61,6 +61,35 @@ final class AdBlock {
         + "var data={getItem:function(k){try{return localStorage.getItem(k)}catch(e){return null}},setItem:function(k,v){try{localStorage.setItem(k,v)}catch(e){}},removeItem:function(k){try{localStorage.removeItem(k)}catch(e){}},clear:n,syncUnityGameData:n};"
         + "window.CrazyGames=window.CrazyGames||{};window.CrazyGames.SDK={init:function(){return P()},environment:'crazygames',isQaTool:false,ad:ad,game:game,banner:banner,user:user,data:data,"
         + "addInitCallback:function(cb){try{cb&&cb()}catch(e){}}};})();";
+
+    /** CrazyGames SDK v3 for games played offline: no ads (ad calls finish at once), saves kept on the phone, anything unknown is a harmless no-op. */
+    static final String CRAZY_OFFLINE = "(function(){var P=function(v){return Promise.resolve(v)},n=function(){};"
+        + "function deep(o){return new Proxy(o,{get:function(t,k){if(k in t){var v=t[k];return (v&&typeof v==='object'&&!Array.isArray(v)&&!(v instanceof Promise))?deep(v):v}"
+        + "if(typeof k==='symbol'||k==='then'||k==='toJSON'||k==='nodeType'||k==='$$typeof'||k==='asymmetricMatch')return undefined;return function(){return P()}}})}"
+        + "var settings={disableChat:false,muteAudio:false};"
+        + "var ad={isAdPlaying:false,requestAd:function(t,cb){cb=cb||{};try{cb.adStarted&&cb.adStarted()}catch(e){}try{cb.adFinished&&cb.adFinished()}catch(e){}return P()},"
+        + "hasAdblock:function(){return P(false)},prefetchAd:n,addAdblockPopupListener:n,removeAdblockPopupListener:n};"
+        + "var game={settings:settings,isInstantMultiplayer:false,inviteParams:null,gameplayStart:n,gameplayStop:n,loadingStart:n,loadingStop:n,happytime:n,"
+        + "sdkGameLoadingStart:n,sdkGameLoadingStop:n,addSettingsChangeListener:n,removeSettingsChangeListener:n,inviteLink:function(){return ''},"
+        + "showInviteButton:function(){return ''},hideInviteButton:n,getInviteParam:function(){return null},addJoinRoomListener:n,removeJoinRoomListener:n};"
+        + "var banner={requestBanner:function(){return P()},requestResponsiveBanner:function(){return P()},prefetchBanner:function(){return P()},"
+        + "prefetchResponsiveBanner:function(){return P()},renderPrefetchedBanner:function(){return P()},clearBanner:n,clearAllBanners:n};"
+        + "var user={isUserAccountAvailable:false,systemInfo:{countryCode:'GB',locale:'en-GB',device:{type:'mobile'},browser:{name:'Chrome',version:'124'},os:{name:'Android'},applicationType:'web'},"
+        + "getUserToken:function(){return P(null)},getUser:function(){return P(null)},showAuthPrompt:function(){return P(null)},showAccountLinkPrompt:function(){return P({response:'no'})},"
+        + "getXsollaUserToken:function(){return P(null)},addAuthListener:n,removeAuthListener:n,addScore:n,addScoreEncrypted:n,submitScore:n};"
+        + "var L='pocket_cg_';var data={getItem:function(k){try{return localStorage.getItem(L+k)}catch(e){return null}},setItem:function(k,v){try{localStorage.setItem(L+k,String(v))}catch(e){}},"
+        + "removeItem:function(k){try{localStorage.removeItem(L+k)}catch(e){}},clear:function(){try{Object.keys(localStorage).forEach(function(k){if(k.indexOf(L)==0)localStorage.removeItem(k)})}catch(e){}},syncUnityGameData:n};"
+        + "var sdk={init:function(){return P()},environment:'crazygames',isQaTool:false,ad:ad,game:game,banner:banner,user:user,data:data,analytics:{trackOrder:n},"
+        + "addInitCallback:function(cb){try{cb&&cb({})}catch(e){}}};"
+        + "window.CrazyGames=window.CrazyGames||{};window.CrazyGames.SDK=deep(sdk);})();";
+
+    /** For offline play: the CrazyGames SDK is always answered with the offline version. */
+    static WebResourceResponse offline(Uri u) {
+        String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
+        String url = u.toString().toLowerCase(Locale.ROOT);
+        if ((host.equals("sdk.crazygames.com") && url.contains(".js")) || url.contains("crazygames-sdk")) return js(CRAZY_OFFLINE);
+        return null;
+    }
 
     static final String GD = "(function(){" + N
         + "window.gdsdk={showAd:function(){return P()},preloadAd:function(){return P()},cancelAd:n,openConsole:n,addEventListener:n};window.gdApi=window.gdsdk;"
