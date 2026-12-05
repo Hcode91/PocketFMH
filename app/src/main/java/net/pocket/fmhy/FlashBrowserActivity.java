@@ -252,6 +252,16 @@ public class FlashBrowserActivity extends Activity {
                 if (adsOff && !safe && AdBlock.blockedHost(r.getUrl().getHost())) { dbg.add("NAVIGATION BLOCKED (ad site)", r.getUrl().toString()); return true; }
                 // Even with ads allowed, an ad must never replace the page you're on (blank screen).
                 if (r.isForMainFrame() && !r.hasGesture() && AdBlock.adOnlyPage(r.getUrl())) { dbg.add("NAVIGATION BLOCKED (ad took over the page)", r.getUrl().toString()); return true; }
+                // Nothing may switch the whole page to another site on its own (ads and their tracking frames
+                // do this): only a tap, or a redirect that follows one, can.
+                if (r.isForMainFrame() && !r.hasGesture() && !(android.os.Build.VERSION.SDK_INT >= 24 && r.isRedirect())) {
+                    String cur = v.getUrl();
+                    String curHost = cur == null ? null : Uri.parse(cur).getHost();
+                    if (curHost != null && !curHost.isEmpty() && !Urls.sameSite(curHost, r.getUrl().getHost())) {
+                        dbg.add("NAVIGATION BLOCKED (another site tried to take over the page)", r.getUrl().toString());
+                        return true;
+                    }
+                }
                 return !("http".equals(sch) || "https".equals(sch));
             }
 

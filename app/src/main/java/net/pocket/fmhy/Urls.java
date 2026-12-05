@@ -31,4 +31,18 @@ final class Urls {
         if (s.matches("(?i)^[a-z][a-z0-9+.-]*://.*")) return s; // other schemes (ftp://, file://) as given
         return "https://" + s;
     }
+
+    /** The site part of a host: "games.crazygames.com" → "crazygames.com", "www.bbc.co.uk" → "bbc.co.uk". */
+    static String site(String host) {
+        if (host == null) return "";
+        host = host.toLowerCase(Locale.ROOT);
+        String[] p = host.split("\\.");
+        if (p.length <= 2) return host;
+        int keep = (p[p.length - 1].length() <= 2 && p[p.length - 2].length() <= 3) ? 3 : 2;
+        StringBuilder sb = new StringBuilder();
+        for (int i = Math.max(0, p.length - keep); i < p.length; i++) { if (sb.length() > 0) sb.append('.'); sb.append(p[i]); }
+        return sb.toString();
+    }
+
+    static boolean sameSite(String a, String b) { return site(a).equals(site(b)); }
 }
