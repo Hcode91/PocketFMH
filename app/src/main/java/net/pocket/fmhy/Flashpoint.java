@@ -108,13 +108,19 @@ final class Flashpoint {
         catch (Exception e) { return ""; }
     }
 
+    /** The bundled game list. The build unpacks .gz assets, so it is usually index.tsv; index.tsv.gz is read if present. */
+    static InputStream openIndex(Context c) throws java.io.IOException {
+        try { return c.getAssets().open("flashpoint/index.tsv"); }
+        catch (java.io.IOException e) { return new java.util.zip.GZIPInputStream(c.getAssets().open("flashpoint/index.tsv.gz"), 65536); }
+    }
+
     static boolean hasIndex(Context c) { return !assetDate(c).isEmpty() || deltaFile(c).exists(); }
 
     static File deltaFile(Context c) { return new File(c.getFilesDir(), "flashpoint_delta.tsv"); }
 
     static int count(Context c) {
         int n = 0;
-        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.util.zip.GZIPInputStream(c.getAssets().open("flashpoint/index.tsv.gz"), 65536), "UTF-8"))) {
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(openIndex(c), "UTF-8"))) {
             while (r.readLine() != null) n++;
         } catch (Exception ignored) { }
         return n;
@@ -247,7 +253,7 @@ final class Flashpoint {
             Integer old = best.get(f[0]);
             if (old == null || sc > old) { best.put(f[0], sc); hits.put(f[0], hitOf(f)); }
         };
-        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.util.zip.GZIPInputStream(c.getAssets().open("flashpoint/index.tsv.gz"), 65536), "UTF-8"), 65536)) {
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(openIndex(c), "UTF-8"), 65536)) {
             String line;
             while ((line = r.readLine()) != null) {
                 int tab = line.indexOf('\t');
