@@ -162,7 +162,7 @@ public class WebGamePlayerActivity extends Activity {
         controls.releaseAll();
         String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", "Make game smaller", "Make game larger",
             adsOff ? "Ads: blocked (tap to allow)" : "Ads: allowed (tap to block)",
-            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Restart game", "Back to library", "Debug report (share with Claude)"};
+            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Download whole game (all levels)…", "Restart game", "Back to library", "Debug report (share with Claude)"};
         new AlertDialog.Builder(this).setTitle(game.title).setItems(items, (d, w) -> {
             if (w == 0) chooseLayout();
             else if (w == 1) { opacity = opacity >= 90 ? 20 : opacity + 20; prefs.edit().putInt("flashOpacity", opacity).apply(); buildPad(); controls.setOpacity(opacity); }
@@ -178,8 +178,9 @@ public class WebGamePlayerActivity extends Activity {
                 if (!topUp) cache.save();
                 Toast.makeText(this, topUp ? "Files not yet saved will be fetched and kept. Play on to cover more of the game." : "Saved.", Toast.LENGTH_LONG).show();
             }
-            else if (w == 6) load();
-            else if (w == 7) finish();
+            else if (w == 6) WholeGame.start(this, web, cache, game.startUrl == null || game.startUrl.isEmpty() ? game.pageUrl : game.startUrl, ua, null);
+            else if (w == 7) load();
+            else if (w == 8) finish();
             else dbg.report(this, web, sb -> {
                 sb.append("Saved game: ").append(game.title).append(" (").append(cache.count()).append(" files, ").append(cache.bytes / 1048576).append(" MB)\n");
                 sb.append("Starts at: ").append(game.startUrl).append("\nSaved from: ").append(game.pageUrl).append("\n");
