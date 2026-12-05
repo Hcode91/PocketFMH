@@ -38,6 +38,15 @@ public class WebGamePlayerActivity extends Activity {
     boolean vwViaDocStart;
     String vwScript = "";
     NoServiceWorker.Handler swRoute;
+    Cheats cheats;
+    ScriptHandler cheatHandler;
+
+    /** (Re)installs the cheat page script (clock shift, no live connections when offline). */
+    void registerCheats() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+        if (cheatHandler != null) cheatHandler.remove();
+        cheatHandler = WebViewCompat.addDocumentStartJavaScript(web, cheats.pageScript(), Collections.singleton("*"));
+    }
 
     WebResourceResponse intercept(WebResourceRequest r, String via) {
         String u = r.getUrl().toString();
@@ -45,9 +54,11 @@ public class WebGamePlayerActivity extends Activity {
         WebResourceResponse off = AdBlock.offline(r.getUrl());
         if (off != null) { dbg.add(via + "OFFLINE STAND-IN", u); return off; }
         if (adsOff) { WebResourceResponse ad = AdBlock.intercept(r.getUrl()); if (ad != null) { dbg.add(via + "AD FILTER", u); return ad; } }
-        WebResourceResponse x = cache.handle(r, ua, topUp);
-        if (x == null && u.startsWith("http")) dbg.add(via + (topUp ? "NOT SAVED (fetch failed)" : "NOT IN SAVED COPY"), r.getMethod() + " " + u);
-        return x;
+        boolean cut = cheats != null && cheats.blocked();
+        WebResourceResponse x = cache.handle(r, ua, topUp && !cut);
+        if (x != null) return cheats != null ? cheats.patch(x) : x;
+        if (u.startsWith("http")) dbg.add(via + (cut ? "BLOCKED (game is offline)" : topUp ? "NOT SAVED (fetch failed)" : "NOT IN SAVED COPY"), r.getMethod() + " " + u);
+        return cut && u.startsWith("http") ? Cheats.refuse(r) : null;
     }
 
     int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
@@ -93,6 +104,8 @@ public class WebGamePlayerActivity extends Activity {
         // The game must load everything from the saved copy, not from a service worker's hidden cache.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
             WebViewCompat.addDocumentStartJavaScript(web, NoServiceWorker.JS, Collections.singleton("*"));
+        cheats = new Cheats(prefs, game.id);
+        registerCheats();
         swRoute = r -> intercept(r, "SERVICE WORKER ");
         NoServiceWorker.route(swRoute);
         CookieManager.getInstance().setAcceptCookie(true);
@@ -117,7 +130,7 @@ public class WebGamePlayerActivity extends Activity {
                 dbg.add("HTTP " + resp.getStatusCode() + (r.isForMainFrame() ? " (page)" : ""), String.valueOf(r.getUrl()));
             }
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
-                if (!vwViaDocStart) { v.evaluateJavascript(vwScript, null); v.evaluateJavascript(NoServiceWorker.JS, null); }
+                if (!vwViaDocStart) { v.evaluateJavascript(vwScript, null); v.evaluateJavascript(NoServiceWorker.JS, null); if (cheats != null) v.evaluateJavascript(cheats.pageScript(), null); }
             }
         });
 
@@ -170,7 +183,7 @@ public class WebGamePlayerActivity extends Activity {
         controls.releaseAll();
         String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", "Make game smaller", "Make game larger",
             adsOff ? "Ads: blocked (tap to allow)" : "Ads: allowed (tap to block)",
-            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Download whole game (all levels)…", "Restart game", "Back to library", "Debug report (share with Claude)"};
+            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Download whole game (all levels)…", "Cheats…" + (cheats.blocked() ? " (offline)" : ""), "Restart game", "Back to library", "Debug report (share with Claude)"};
         new AlertDialog.Builder(this).setTitle(game.title).setItems(items, (d, w) -> {
             if (w == 0) chooseLayout();
             else if (w == 1) { opacity = opacity >= 90 ? 20 : opacity + 20; prefs.edit().putInt("flashOpacity", opacity).apply(); buildPad(); controls.setOpacity(opacity); }
@@ -182,17 +195,24 @@ public class WebGamePlayerActivity extends Activity {
             }
             else if (w == 4) { adsOff = !adsOff; prefs.edit().putBoolean("adblock", adsOff).apply(); load(); }
             else if (w == 5) {
+                if (!topUp && cheats.blocked()) { Toast.makeText(this, "This game is cut off from the internet (Cheats). Allow internet there first.", Toast.LENGTH_LONG).show(); return; }
                 topUp = !topUp;
                 if (!topUp) cache.save();
                 Toast.makeText(this, topUp ? "Files not yet saved will be fetched and kept. Play on to cover more of the game." : "Saved.", Toast.LENGTH_LONG).show();
             }
+            else if (w == 6 && cheats.blocked()) Toast.makeText(this, "This game is cut off from the internet (Cheats). Allow internet there first.", Toast.LENGTH_LONG).show();
             else if (w == 6) WholeGame.start(this, web, cache, game.startUrl == null || game.startUrl.isEmpty() ? game.pageUrl : game.startUrl, ua, null);
-            else if (w == 7) load();
-            else if (w == 8) finish();
+            else if (w == 7) cheats.show(this, () -> { registerCheats(); load(); });
+            else if (w == 8) load();
+            else if (w == 9) finish();
             else dbg.report(this, web, sb -> {
                 sb.append("Saved game: ").append(game.title).append(" (").append(cache.count()).append(" files, ").append(cache.bytes / 1048576).append(" MB)\n");
                 sb.append("Starts at: ").append(game.startUrl).append("\nSaved from: ").append(game.pageUrl).append("\n");
                 sb.append("Ad filter: ").append(adsOff).append(" · Adding missing files: ").append(topUp).append("\n");
+                sb.append("Cheats: offline ").append(cheats.blocked()).append(" · clock ahead ").append(Cheats.span(cheats.offset()))
+                  .append(" · gems ").append(cheats.gems()).append(cheats.matched("gems") ? " (applied)" : "")
+                  .append(" · coins ").append(cheats.coins()).append(cheats.matched("coins") ? " (applied)" : "")
+                  .append(" · custom patches ").append(cheats.custom().length()).append("\n");
             });
         }).show();
     }
