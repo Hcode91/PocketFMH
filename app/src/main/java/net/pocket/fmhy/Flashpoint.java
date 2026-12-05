@@ -24,7 +24,7 @@ import org.json.JSONTokener;
 final class Flashpoint {
     static final String PKG = "com.armsx.flasharm";
     static final String RELEASES = "https://github.com/jpolo1224/ARMFlash/releases";
-    static final String API = "https://db-api.unstable.life/search";
+    static final String FPFSS = "https://fpfss.flashpointarchive.org";
 
     static final class Hit {
         String id = "", title = "", platform = "", developer = "", source = "";
@@ -69,40 +69,6 @@ final class Flashpoint {
         } catch (Exception e) { return ""; }
     }
 
-    static final HashMap<String, ArrayList<Hit>> CACHE = new HashMap<>();
-
-    static ArrayList<Hit> search(String q) throws Exception {
-        synchronized (CACHE) { if (CACHE.containsKey(q)) return CACHE.get(q); }
-        String url = API + "?smartSearch=" + Uri.encode(q) + "&filter=true&limit=25&fields=id,title,platform,developer,source";
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(6000);
-        c.setReadTimeout(8000);
-        c.setRequestProperty("Accept", "application/json");
-        c.setRequestProperty("User-Agent", "FMHYPocket");
-        ArrayList<Hit> out = new ArrayList<>();
-        try (InputStream in = c.getInputStream()) {
-            Object v = new JSONTokener(new String(Pages.readAll(in), "UTF-8")).nextValue();
-            JSONArray a = v instanceof JSONArray ? (JSONArray) v : null;
-            if (a == null && v instanceof JSONObject) {
-                JSONObject o = (JSONObject) v;
-                for (String k : new String[]{"games", "results", "data"}) if (o.optJSONArray(k) != null) { a = o.optJSONArray(k); break; }
-            }
-            if (a != null) for (int i = 0; i < a.length(); i++) {
-                JSONObject g = a.optJSONObject(i);
-                if (g == null) continue;
-                Hit h = new Hit();
-                h.id = g.optString("id");
-                h.title = g.optString("title");
-                h.platform = g.optString("platform", g.optString("platformName"));
-                h.developer = g.optString("developer");
-                h.source = g.optString("source");
-                if (h.id.length() >= 36) out.add(h);
-            }
-        } finally { c.disconnect(); }
-        synchronized (CACHE) { CACHE.put(q, out); }
-        return out;
-    }
-
     static final Set<String> STOP = new HashSet<>(Arrays.asList("the", "a", "an", "of", "and", "game", "games", "flash", "online", "free", "play",
         "version", "fan", "edition", "remake", "html5", "unblocked", "full", "demo", "v1", "v2"));
 
@@ -122,7 +88,7 @@ final class Flashpoint {
         if (wa.isEmpty() || wb.isEmpty()) return 0;
         String sa = String.join("", wa), sb = String.join("", wb);
         if (sa.equals(sb)) return 90;
-        if (Math.min(sa.length(), sb.length()) >= 5 && (sa.contains(sb) || sb.contains(sa))) return 75;
+        if (Math.min(sa.length(), sb.length()) >= 5 && Math.min(sa.length(), sb.length()) >= 0.75 * Math.max(sa.length(), sb.length()) && (sa.contains(sb) || sb.contains(sa))) return 75;
         int common = 0;
         for (String w : wa) if (wb.contains(w)) common++;
         if (common == wa.size()) return 65;
@@ -130,39 +96,173 @@ final class Flashpoint {
         return j >= 0.5 ? 45 : 0;
     }
 
-    /** Flashpoint entries that are (or may be) this game, best first: exact title or address, then close titles. */
-    static ArrayList<Hit> find(String title, String... urls) {
-        LinkedHashSet<String> queries = new LinkedHashSet<>();
-        String t = cleanTitle(title);
-        if (t.length() >= 2) {
-            queries.add(t);
-            String noThe = t.replaceFirst("(?i)^the\\s+", "");
-            if (!noThe.equals(t)) queries.add(noThe);
-            ArrayList<String> w = words(t);
-            if (w.size() >= 2) queries.add(String.join(" ", w));
+    // ------------------------------------------------------------------ offline index
+
+    /**
+     * The game list ships in the app (assets/flashpoint/index.tsv.gz, made at build time from Flashpoint's
+     * public list) as lines of: id, title, alternate titles, platform, address keys. Games added or changed
+     * since then are fetched at most once a day into delta.tsv, which overrides the bundled list.
+     */
+    static String assetDate(Context c) {
+        try (InputStream in = c.getAssets().open("flashpoint/index_date.txt")) { return new String(Pages.readAll(in), "UTF-8").trim(); }
+        catch (Exception e) { return ""; }
+    }
+
+    static boolean hasIndex(Context c) { return !assetDate(c).isEmpty() || deltaFile(c).exists(); }
+
+    static File deltaFile(Context c) { return new File(c.getFilesDir(), "flashpoint_delta.tsv"); }
+
+    static int count(Context c) {
+        int n = 0;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.util.zip.GZIPInputStream(c.getAssets().open("flashpoint/index.tsv.gz"), 65536), "UTF-8"))) {
+            while (r.readLine() != null) n++;
+        } catch (Exception ignored) { }
+        return n;
+    }
+
+    static LinkedHashMap<String, String> readDelta(Context c) {
+        LinkedHashMap<String, String> m = new LinkedHashMap<>();
+        File f = deltaFile(c);
+        if (!f.exists()) return m;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"))) {
+            String line;
+            while ((line = r.readLine()) != null) { int t = line.indexOf('\t'); if (t > 0) m.put(line.substring(0, t), line); }
+        } catch (Exception ignored) { }
+        return m;
+    }
+
+    static final Object SYNC = new Object();
+
+    /** Fetches games added or changed since the last update (at most once a day; a few small pages). */
+    static void syncIfDue(Context c) {
+        android.content.SharedPreferences sp = c.getSharedPreferences("pocket", 0);
+        if (System.currentTimeMillis() - sp.getLong("fpSyncedAt", 0) < 24L * 3600 * 1000) return;
+        new Thread(() -> {
+            synchronized (SYNC) {
+                try {
+                    String after = sp.getString("fpDeltaDate", "");
+                    if (after.isEmpty()) after = assetDate(c);
+                    if (after.isEmpty()) return;
+                    java.text.SimpleDateFormat iso = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT);
+                    iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+                    String before = iso.format(new Date());
+                    LinkedHashMap<String, String> delta = readDelta(c);
+                    String afterId = "";
+                    for (int page = 0; page < 40; page++) {
+                        JSONObject o = getJson(FPFSS + "/api/games?after=" + Uri.encode(after) + "&before=" + Uri.encode(before) + "&afterId=" + Uri.encode(afterId));
+                        JSONArray a = o.optJSONArray("games");
+                        if (a == null || a.length() == 0) break;
+                        for (int i = 0; i < a.length(); i++) {
+                            JSONObject g = a.getJSONObject(i);
+                            String id = g.optString("id");
+                            if (id.isEmpty()) continue;
+                            if (g.optBoolean("Deleted")) { delta.put(id, id + "\t\t\t\u0001"); continue; }
+                            StringBuilder keys = new StringBuilder();
+                            for (String part : g.optString("source").split("[\\s;,]+")) { String k = keyOf(part); if (k.length() > 3) keys.append(keys.length() > 0 ? " " : "").append(k); }
+                            delta.put(id, id + "\t" + tsv(g.optString("title")) + "\t" + tsv(g.optString("alternate_titles")) + "\t" + tsv(g.optString("platform_name")) + "\t" + keys);
+                        }
+                        afterId = a.getJSONObject(a.length() - 1).optString("id");
+                    }
+                    File tmp = new File(c.getFilesDir(), "flashpoint_delta.tmp");
+                    try (java.io.Writer w = new java.io.OutputStreamWriter(new java.io.FileOutputStream(tmp), "UTF-8")) { for (String l : delta.values()) w.write(l + "\n"); }
+                    if (!tmp.renameTo(deltaFile(c))) { deltaFile(c).delete(); tmp.renameTo(deltaFile(c)); }
+                    sp.edit().putLong("fpSyncedAt", System.currentTimeMillis()).putString("fpDeltaDate", before).apply();
+                } catch (Exception ignored) { }
+            }
+        }).start();
+    }
+
+    static String tsv(String s) { return s == null ? "" : s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim(); }
+
+    static JSONObject getJson(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(60000);
+        c.setRequestProperty("User-Agent", "FMHYPocket");
+        try (InputStream in = c.getInputStream()) { return new JSONObject(new String(Pages.readAll(in), "UTF-8")); }
+        finally { c.disconnect(); }
+    }
+
+    static Hit hitOf(String[] f) {
+        Hit h = new Hit();
+        h.id = f[0];
+        h.title = f.length > 1 ? f[1] : "";
+        h.platform = f.length > 3 ? f[3] : "";
+        return h;
+    }
+
+    /** Best score of an index line against the wanted titles and addresses. */
+    static int scoreLine(String[] f, ArrayList<String> titles, Set<String> keys) {
+        int best = 0;
+        if (f.length > 4 && !keys.isEmpty()) for (String k : f[4].split(" ")) if (keys.contains(k)) best = 95;
+        ArrayList<String> names = new ArrayList<>();
+        if (f.length > 1 && !f[1].isEmpty()) names.add(f[1]);
+        if (f.length > 2 && !f[2].isEmpty()) for (String alt : f[2].split(";")) if (!alt.trim().isEmpty()) names.add(alt.trim());
+        for (String n : names) for (String t : titles) {
+            Hit h = new Hit();
+            h.title = n;
+            best = Math.max(best, score(h, t, Collections.<String>emptySet()));
         }
+        return best;
+    }
+
+    interface LineFn { void on(String line); }
+
+    /** Flashpoint entries that are (or may be) this game, best first, searched offline. */
+    static ArrayList<Hit> find(Context c, String title, String... urls) {
+        ArrayList<String> titles = new ArrayList<>();
+        String t = cleanTitle(title);
+        if (t.length() >= 2) titles.add(t);
         HashSet<String> keys = new HashSet<>();
         for (String u : urls) {
             if (u == null || u.isEmpty()) continue;
             String k = keyOf(u);
-            if (k.length() > 3) keys.add(k);
-            if (u.toLowerCase(Locale.ROOT).contains(".swf")) { String n = FlashLib.titleFromUrl(u); if (n.length() >= 3) queries.add(n); }
+            if (k.length() > 3 && !k.endsWith("/")) keys.add(k);
+            if (u.toLowerCase(Locale.ROOT).contains(".swf")) { String n = FlashLib.titleFromUrl(u); if (n.length() >= 3 && !titles.contains(n)) titles.add(n); }
         }
+        // Quick filter: a line is scored only if its titles contain a distinctive word, or it shares an address.
+        HashSet<String> needles = new HashSet<>();
+        for (String tt : titles) {
+            String longest = "";
+            for (String w : words(tt)) if (w.length() > longest.length()) longest = w;
+            if (longest.length() >= 3) needles.add(longest);
+        }
+        HashSet<String> keyLasts = new HashSet<>();
+        for (String k : keys) keyLasts.add(k.substring(k.indexOf('/') + 1));
+        boolean scanAll = needles.isEmpty();
+
+        LinkedHashMap<String, String> delta = readDelta(c);
         HashMap<String, Integer> best = new HashMap<>();
-        LinkedHashMap<String, Hit> all = new LinkedHashMap<>();
-        for (String q : queries) {
-            try {
-                for (Hit h : search(q)) {
-                    int sc = Math.max(score(h, t, keys), score(h, q, keys));
-                    if (sc <= 0) continue;
-                    Integer old = best.get(h.id);
-                    if (old == null || sc > old) { best.put(h.id, sc); all.put(h.id, h); }
-                }
-            } catch (Exception ignored) { }
-        }
-        ArrayList<Hit> out = new ArrayList<>(all.values());
-        Collections.sort(out, (x, y) -> best.get(y.id) - best.get(x.id));
+        HashMap<String, Hit> hits = new HashMap<>();
+        LineFn consider = line -> {
+            String low = line.toLowerCase(Locale.ROOT);
+            boolean maybe = scanAll;
+            if (!maybe) for (String n : needles) if (low.contains(n)) { maybe = true; break; }
+            if (!maybe) for (String kl : keyLasts) if (!kl.isEmpty() && low.contains(kl)) { maybe = true; break; }
+            if (!maybe) return;
+            String[] f = line.split("\t", -1);
+            if (f.length > 3 && f[3].equals("\u0001")) return;
+            int sc = scoreLine(f, titles, keys);
+            if (sc <= 0) return;
+            Integer old = best.get(f[0]);
+            if (old == null || sc > old) { best.put(f[0], sc); hits.put(f[0], hitOf(f)); }
+        };
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.util.zip.GZIPInputStream(c.getAssets().open("flashpoint/index.tsv.gz"), 65536), "UTF-8"), 65536)) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                int tab = line.indexOf('\t');
+                if (tab > 0 && delta.containsKey(line.substring(0, tab))) continue;
+                consider.on(line);
+            }
+        } catch (Exception ignored) { }
+        for (String line : delta.values()) consider.on(line);
+        ArrayList<Hit> out = new ArrayList<>(hits.values());
         for (Hit h : out) h.score = best.get(h.id);
+        Collections.sort(out, (x, y) -> y.score != x.score ? y.score - x.score : x.title.length() - y.title.length());
+        // Only speak up for a strong match; then list it with others nearly as good.
+        if (out.isEmpty() || out.get(0).score < 75) return new ArrayList<>();
+        int floor = Math.max(45, out.get(0).score - 30);
+        for (int i = out.size() - 1; i >= 0; i--) if (out.get(i).score < floor) out.remove(i);
         while (out.size() > 8) out.remove(out.size() - 1);
         return out;
     }
@@ -201,14 +301,15 @@ final class Flashpoint {
      * instead; otherwise (or if the lookup fails, or the check is off) just carries on with proceed.
      */
     static void check(Activity a, String title, String[] urls, Runnable proceed) {
-        if (!enabled(a)) { proceed.run(); return; }
+        if (!enabled(a) || !hasIndex(a)) { proceed.run(); return; }
+        syncIfDue(a);
         final boolean[] done = {false};
         final AlertDialog wait = new AlertDialog.Builder(a).setMessage("Checking whether this game is in Flashpoint…")
             .setNegativeButton("Skip", (d, w) -> { if (!done[0]) { done[0] = true; proceed.run(); } }).setCancelable(false).show();
         final Handler ui = new Handler(Looper.getMainLooper());
         ui.postDelayed(() -> { if (!done[0]) { done[0] = true; try { wait.dismiss(); } catch (Exception ignored) { } proceed.run(); } }, 12000);
         new Thread(() -> {
-            ArrayList<Hit> hits = find(title, urls);
+            ArrayList<Hit> hits = find(a, title, urls);
             ui.post(() -> {
                 if (done[0] || a.isFinishing()) return;
                 done[0] = true;

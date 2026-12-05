@@ -16,6 +16,9 @@ jobs:
           tar -xzf ruffle-rs-ruffle-*.tgz
           cp package/* ../app/src/main/assets/ruffle/
           ls -la ../app/src/main/assets/ruffle
+      - name: Build Flashpoint game index (used to spot games already in Flashpoint)
+        continue-on-error: true
+        run: python3 tools/fp_index.py app/src/main/assets/flashpoint
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
