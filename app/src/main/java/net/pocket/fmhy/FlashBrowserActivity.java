@@ -346,13 +346,13 @@ public class FlashBrowserActivity extends Activity {
         for (int i = docs.size() - 1; i >= 0; i--) {
             Uri u = Uri.parse(docs.get(i));
             String h = u.getHost();
-            if (h == null || AdBlock.blockedHost(h) || h.contains("google") || h.contains("privacy") || h.contains("consent")) continue;
+            if (h == null || AdBlock.blockedHost(h) || AdBlock.adOnlyPage(u) || h.contains("google") || h.contains("privacy") || h.contains("consent")) continue;
             if (!site(h).equals(topSite)) return docs.get(i);
         }
         for (int i = docs.size() - 1; i >= 0; i--) {
             Uri u = Uri.parse(docs.get(i));
             String h = u.getHost(), path = u.getPath() == null ? "" : u.getPath();
-            if (h == null || AdBlock.blockedHost(h)) continue;
+            if (h == null || AdBlock.blockedHost(h) || AdBlock.adOnlyPage(u)) continue;
             if (h.startsWith("games.") && site(h).equals(topSite) && path.endsWith("index.html")) continue;
             if (path.length() > 1) return docs.get(i);
         }
@@ -452,9 +452,10 @@ public class FlashBrowserActivity extends Activity {
         final ArrayList<String> docs;
         final String busy;
         synchronized (rc) { docs = new ArrayList<>(rc.htmlDocs); }
+        for (java.util.Iterator<String> it = docs.iterator(); it.hasNext(); ) if (AdBlock.adOnlyPage(Uri.parse(it.next()))) it.remove();
         busy = rc.busiestHost();
         Collections.sort(docs, (a, b) -> Boolean.compare(!Uri.parse(b).getHost().equals(busy), !Uri.parse(a).getHost().equals(busy)));
-        if (docs.contains(page)) { docs.remove(page); docs.add(0, page); }
+        if (docs.contains(page) && !AdBlock.adOnlyPage(Uri.parse(page))) { docs.remove(page); docs.add(0, page); }
         if (docs.isEmpty()) docs.add(page);
         while (docs.size() > 8) docs.remove(docs.size() - 1);
         String[] labels = new String[docs.size()];
@@ -650,7 +651,8 @@ public class FlashBrowserActivity extends Activity {
             String path = u.getPath() == null ? "" : u.getPath();
             Map<String, String> h = r.getRequestHeaders();
             String accept = h == null ? "" : String.valueOf(h.get("Accept"));
-            if (!r.isForMainFrame() && accept.contains("text/html") && frameDocs.size() < 60) frameDocs.add(u.toString());
+            // Ad and tracker frames (cookie sync, analytics) are never the game, so they're not kept as candidates.
+            if (!r.isForMainFrame() && accept.contains("text/html") && frameDocs.size() < 60 && !AdBlock.adOnlyPage(u)) frameDocs.add(u.toString());
             java.util.regex.Matcher m = UNITY_FILE.matcher(path);
             if (!m.matches()) return;
             String kind = m.group(1).toLowerCase(Locale.ROOT);
