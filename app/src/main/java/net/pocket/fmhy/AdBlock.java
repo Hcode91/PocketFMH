@@ -29,6 +29,22 @@ final class AdBlock {
 
     private static final HashSet<String> SET = new HashSet<>(Arrays.asList(HOSTS));
 
+    /**
+     * Pages that are only ever meant to live inside an ad's hidden frame (ad clicks, Google's ad and anti-bot
+     * helpers). If one of them tries to replace the whole page, that's an ad taking over, never something to show.
+     */
+    static boolean adOnlyPage(android.net.Uri u) {
+        String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
+        String path = u.getPath() == null ? "" : u.getPath().toLowerCase(Locale.ROOT);
+        if (blockedHost(host)) return true;
+        if (host.endsWith("googlesyndication.com") || host.endsWith("doubleclick.net") || host.endsWith("adtrafficquality.google")
+            || host.endsWith("googleadservices.com") || host.equals("imasdk.googleapis.com")) return true;
+        if ((host.endsWith("google.com") || host.matches(".*google\\.[a-z.]+$"))
+            && (path.startsWith("/recaptcha/api2/aframe") || path.startsWith("/recaptcha/api2/bframe") || path.startsWith("/pagead/")
+                || path.startsWith("/ads/") || path.startsWith("/rmkt/") || path.startsWith("/ccm/") || path.startsWith("/aclk"))) return true;
+        return false;
+    }
+
     static boolean blockedHost(String host) {
         if (host == null) return false;
         host = host.toLowerCase(Locale.ROOT);

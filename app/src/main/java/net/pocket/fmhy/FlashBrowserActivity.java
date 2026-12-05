@@ -194,7 +194,8 @@ public class FlashBrowserActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
-        s.setSupportMultipleWindows(false);
+        // Pop-ups (new tabs from links and ads) open on their own screen instead of replacing the game.
+        s.setSupportMultipleWindows(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
@@ -213,6 +214,29 @@ public class FlashBrowserActivity extends Activity {
         queueCollect(2500);
 
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
+                if (!isUserGesture) { dbg.add("POPUP BLOCKED", "opened without a tap"); return false; }
+                // Find out where the pop-up wants to go, then show it in the in-app browser.
+                WebView probe = new WebView(FlashBrowserActivity.this);
+                probe.setWebViewClient(new WebViewClient() {
+                    boolean done;
+                    void go(String url) {
+                        if (done || url == null || !url.startsWith("http")) return;
+                        done = true;
+                        probe.stopLoading();
+                        probe.post(probe::destroy);
+                        if (AdBlock.adOnlyPage(Uri.parse(url))) { dbg.add("POPUP BLOCKED (ad)", url); return; }
+                        dbg.add("POPUP", url);
+                        startActivity(new android.content.Intent(FlashBrowserActivity.this, BrowserActivity.class).putExtra("url", url));
+                    }
+                    @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { go(r.getUrl().toString()); return true; }
+                    @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) { go(url); }
+                });
+                WebView.WebViewTransport t = (WebView.WebViewTransport) resultMsg.obj;
+                t.setWebView(probe);
+                resultMsg.sendToTarget();
+                return true;
+            }
             @Override public void onProgressChanged(WebView v, int p) { bar.setProgress(p); bar.setVisibility(p >= 100 ? View.INVISIBLE : View.VISIBLE); }
             @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
                 dbg.add("CONSOLE " + m.messageLevel(), m.message() + "  (" + m.sourceId() + ":" + m.lineNumber() + ")");
@@ -226,6 +250,8 @@ public class FlashBrowserActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String sch = r.getUrl().getScheme();
                 if (adsOff && !safe && AdBlock.blockedHost(r.getUrl().getHost())) { dbg.add("NAVIGATION BLOCKED (ad site)", r.getUrl().toString()); return true; }
+                // Even with ads allowed, an ad must never replace the page you're on (blank screen).
+                if (r.isForMainFrame() && !r.hasGesture() && AdBlock.adOnlyPage(r.getUrl())) { dbg.add("NAVIGATION BLOCKED (ad took over the page)", r.getUrl().toString()); return true; }
                 return !("http".equals(sch) || "https".equals(sch));
             }
 
