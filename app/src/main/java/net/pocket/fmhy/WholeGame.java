@@ -22,13 +22,37 @@ import org.json.JSONArray;
  *  - Always: the page's own scripts and stylesheets.
  */
 final class WholeGame {
-    /** Runs in the game page and returns a JSON list of absolute addresses. */
-    static final String FINDER = "(function(){var out={};function add(u){try{if(typeof u==='string'&&u)out[new URL(u,location.href).href]=1}catch(e){}}"
-        + "function each(o,f){if(o)for(var k in o){try{f(o[k],k)}catch(e){}}}"
-        + "function src(v){if(!v||!v.getUrl)return;var u=v.getUrl();if(typeof u==='string')add(u);else if(u&&u.srcs)u.srcs.forEach(add)}"
-        + "try{var B=window.bundles;if(B&&typeof B==='object')each(B,function(b){each(b.urls,src);each(b.plugins,src);(b.fromSourceResources||[]).forEach(function(r){try{src(r)}catch(e){}})})}catch(e){}"
-        + "try{document.querySelectorAll('script[src],link[rel=stylesheet][href],link[rel=preload][href],link[rel=icon][href]').forEach(function(e){add(e.src||e.href)})}catch(e){}"
-        + "return JSON.stringify({engine:window.bundles&&window.cleverapps?'CleverApps':'',lists:!!window.bundles,urls:Object.keys(out)})})()";
+    /**
+     * Runs in the game page (assets/wholegame_finder.js). It reads the content manifest out of the page's own
+     * scripts as text (CleverApps games keep it in a private scope the page can't reach), applies the engine's
+     * address rules, and leaves a JSON result in window.__pocketList.
+     */
+    static String finder(Activity a) {
+        try (java.io.InputStream in = a.getAssets().open("wholegame_finder.js")) {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[16384];
+            int n;
+            while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+            return bo.toString("UTF-8");
+        } catch (Exception e) { return "window.__pocketList='{}'"; }
+    }
+
+    interface Result { void got(String json); }
+
+    /** Starts the finder and polls for its answer (fetching a big game script can take a few seconds). */
+    static void find(Activity a, WebView web, Result r) {
+        web.evaluateJavascript(finder(a), null);
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        final long until = System.currentTimeMillis() + 60000;
+        h.postDelayed(new Runnable() { @Override public void run() {
+            if (a.isFinishing()) return;
+            web.evaluateJavascript("window.__pocketList", res -> {
+                if (res != null && !res.equals("null") && !res.equals("undefined")) r.got(res);
+                else if (System.currentTimeMillis() > until) r.got(null);
+                else h.postDelayed(this, 500);
+            });
+        } }, 500);
+    }
 
     interface Done { void run(); }
 
@@ -38,7 +62,7 @@ final class WholeGame {
         msg.setPadding(p, p, p, p);
         msg.setText("Looking for the game's content list…");
         AlertDialog look = new AlertDialog.Builder(a).setTitle("Download whole game").setView(msg).setCancelable(true).show();
-        web.evaluateJavascript(FINDER, res -> {
+        find(a, web, res -> {
             final LinkedHashSet<String> urls = new LinkedHashSet<>();
             String engine = "";
             boolean lists = false;
