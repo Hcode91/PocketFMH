@@ -352,7 +352,7 @@ public class FlashCatalogActivity extends Activity {
         FlashLib.Game have = inLibrary.get(FlashCatalog.normUrl(e.url));
         if (have != null) { startActivity(FlashLib.playIntent(this, have)); return; }
         if (resolving) return;
-        startResolve(e);
+        Flashpoint.check(this, e.title, new String[]{e.url}, () -> startResolve(e));
     }
 
     void startResolve(FlashCatalog.Entry e) {

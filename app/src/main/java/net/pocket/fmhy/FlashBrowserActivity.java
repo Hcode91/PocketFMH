@@ -244,6 +244,10 @@ public class FlashBrowserActivity extends Activity {
     void startRecording() {
         final String url = web.getUrl();
         if (url == null || !url.startsWith("http")) return;
+        Flashpoint.check(this, web.getTitle(), new String[]{url}, () -> confirmRecording(url));
+    }
+
+    void confirmRecording(String url) {
         new AlertDialog.Builder(this).setTitle("Save this game for offline")
             .setMessage("The page will reload. Then play the game for a minute or two, going through the menus and the first levels, so every file it needs is stored. Tap Stop when you're done.\n\nOnline games, and games that need a login or server, won't work offline.")
             .setPositiveButton("Start", (d, w) -> {
@@ -430,6 +434,13 @@ public class FlashBrowserActivity extends Activity {
         synchronized (found) { urls = new ArrayList<>(found.keySet()); }
         if (urls.isEmpty()) return;
         Collections.reverse(urls);
+        String[] all = new String[urls.size() + 1];
+        for (int i = 0; i < urls.size(); i++) all[i] = urls.get(i);
+        all[urls.size()] = web.getUrl() == null ? "" : web.getUrl();
+        Flashpoint.check(this, pageTitle.isEmpty() ? web.getTitle() : pageTitle, all, () -> pickAndDownload(urls));
+    }
+
+    void pickAndDownload(ArrayList<String> urls) {
         if (urls.size() == 1) { download(urls.get(0)); return; }
         String[] labels = new String[urls.size()];
         for (int i = 0; i < labels.length; i++) {

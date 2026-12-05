@@ -613,6 +613,22 @@ public class MainActivity extends Activity {
             out.add(a);
         }
         out.add(text("Library folder: " + Library.root(this).getPath()));
+        Row kf = row(KICKER);
+        kf.s1 = "FLASHPOINT";
+        out.add(kf);
+        Row fp = row(ACTION);
+        boolean fpOn = Flashpoint.enabled(this);
+        fp.s1 = (fpOn ? "●  " : "○  ") + "Check Flashpoint before saving a game";
+        fp.click = () -> { prefs.edit().putBoolean("fpCheck", !Flashpoint.enabled(this)).apply(); rebuild(); };
+        out.add(fp);
+        Row arm = row(ACTION);
+        arm.s1 = Flashpoint.installed(this) ? "ARMFlash is installed · open it" : "Get ARMFlash (plays the Flashpoint archive)";
+        arm.click = () -> {
+            if (!Flashpoint.installed(this)) { Flashpoint.offerInstall(this); return; }
+            Intent li = getPackageManager().getLaunchIntentForPackage(Flashpoint.PKG);
+            if (li != null) startActivity(li);
+        };
+        out.add(arm);
         Row k2 = row(KICKER);
         k2.s1 = "DIRECTORY";
         out.add(k2);
@@ -840,6 +856,12 @@ public class MainActivity extends Activity {
     void addFromLink() {
         input("Add from a .swf link", "https://…/game.swf", "", "Download", s -> {
             if (!s.startsWith("http")) { Toast.makeText(this, "Enter a full http(s) link", Toast.LENGTH_SHORT).show(); return; }
+            Flashpoint.check(this, FlashLib.titleFromUrl(s), new String[]{s}, () -> downloadSwfLink(s));
+        });
+    }
+
+    void downloadSwfLink(String s) {
+        {
             Toast.makeText(this, "Downloading…", Toast.LENGTH_SHORT).show();
             new Thread(() -> {
                 try {
@@ -849,7 +871,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> Toast.makeText(this, "Could not save: " + e.getMessage(), Toast.LENGTH_LONG).show());
                 }
             }).start();
-        });
+        }
     }
 
     void pickSwf() {
@@ -882,6 +904,7 @@ public class MainActivity extends Activity {
         boolean hasPage = g.pageUrl != null && g.pageUrl.startsWith("http");
         ArrayList<String> items = new ArrayList<>(Arrays.asList("Play", "Rename", "On-screen keys…"));
         if (hasPage) items.add("Open source page");
+        if (!g.web()) items.add("Open in ARMFlash");
         items.add("Delete");
         new AlertDialog.Builder(this).setTitle(g.title).setItems(items.toArray(new String[0]), (d, w) -> {
             String it = items.get(w);
@@ -890,6 +913,7 @@ public class MainActivity extends Activity {
             else if (it.equals("On-screen keys…")) new AlertDialog.Builder(this).setTitle("On-screen keys")
                 .setSingleChoiceItems(KeyPad.NAMES, KeyPad.index(g.layout), (dd, k) -> { g.layout = KeyPad.IDS[k]; FlashLib.update(this, g); dd.dismiss(); }).show();
             else if (it.equals("Open source page")) openFlashSite(g.pageUrl);
+            else if (it.equals("Open in ARMFlash")) Flashpoint.sendSwf(this, FlashLib.swf(this, g.id), g.title);
             else new AlertDialog.Builder(this).setTitle("Delete “" + g.title + "”?").setMessage("This removes the saved game from your phone.")
                 .setPositiveButton("Delete", (dd, k) -> { FlashLib.delete(this, g); rebuildIfReady(); }).setNegativeButton("Cancel", null).show();
         }).show();

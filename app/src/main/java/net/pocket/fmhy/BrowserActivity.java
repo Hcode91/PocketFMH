@@ -252,6 +252,14 @@ public class BrowserActivity extends Activity {
             ? Library.clean((web.getTitle() == null ? "download" : web.getTitle()) + (mime != null && MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) != null ? "." + MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) : ""))
             : Library.guessName(url, cd, mime);
         final String page = web.getUrl();
+        if (Library.ext(name).equals("swf") && !url.startsWith("blob:") && !url.startsWith("data:")) {
+            Flashpoint.check(this, web.getTitle(), new String[]{url, page}, () -> promptSave(url, ua, mime, len, name, page));
+            return;
+        }
+        promptSave(url, ua, mime, len, name, page);
+    }
+
+    void promptSave(String url, String ua, String mime, long len, String name, String page) {
         Library.prompt(this, name, len, cat, (n, c) -> {
             if (url.startsWith("data:")) Library.saveData(this, url, n, c);
             else if (url.startsWith("blob:")) saveBlob(url, n, c);

@@ -43,3 +43,7 @@ The **Library** tab shows downloads in progress and every saved file with a thum
 ## Fit game
 
 The game browser and web player have a **Fit game** button. It finds the game on the page, blacks out the rest, and scales the game to fit the screen, with − / + to fine-tune. The setting is remembered per site.
+
+## Flashpoint and ARMFlash (v1.1)
+
+Before saving a game (Save game, Offline save, a game from a collected list, a `.swf` download or link), the app looks it up in the Flashpoint archive by title and original address. If it's there, you can **Play in ARMFlash** (opened with its `armflash://play/<id>` link), get ARMFlash if it isn't installed, or **Save here anyway**. If the lookup fails, saving carries on as normal. Saved Flash games also have **Open in ARMFlash** in their long-press menu, which hands the `.swf` to ARMFlash's My Games. The check can be turned off in Settings.

@@ -1,2 +1,2 @@
 <?xml version="1.0" encoding="utf-8"?>
-<paths><external-files-path name="library" path="Library/"/><files-path name="library_internal" path="Library/"/></paths>
+<paths><external-files-path name="library" path="Library/"/><files-path name="library_internal" path="Library/"/><cache-path name="share" path="share/"/></paths>
