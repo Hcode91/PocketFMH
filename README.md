@@ -47,3 +47,7 @@ The game browser and web player have a **Fit game** button. It finds the game on
 ## Flashpoint and ARMFlash (v1.1)
 
 Before saving a game (Save game, Offline save, a game from a collected list, a `.swf` download or link), the app looks it up in the Flashpoint archive by title and original address, using a game index built into the app at build time (`tools/fp_index.py`, from Flashpoint's public game list) and topped up daily with newer games. If it's there, you can **Play in ARMFlash** (opened with its `armflash://play/<id>` link), get ARMFlash if it isn't installed, or **Save here anyway**. If the lookup fails, saving carries on as normal. Saved Flash games also have **Open in ARMFlash** in their long-press menu, which hands the `.swf` to ARMFlash's My Games. The check can be turned off in Settings.
+
+## Debugging sites (v1.3)
+
+Both browsers' ⋮ menu has **Debug report**. It saves a text file plus a screenshot to Library › Debug reports and opens the share sheet. The report covers the page and settings, the page structure (frames, game elements, sizes, viewport), console messages, failed, blocked and replaced requests, and request counts by site. Cookies are never included. The game browser also has **Safe mode**, which reloads without the ad filter, Flash emulator and Fit game, to tell whether one of them is breaking a site, plus a desktop/mobile site switch.

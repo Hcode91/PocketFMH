@@ -42,6 +42,7 @@ public class BrowserActivity extends Activity {
     String cat = "Other";
     boolean adsOff = true, desktop;
     Ui.Theme th;
+    final DebugLog dbg = new DebugLog();
     final HashMap<String, FileOutputStream> blobs = new HashMap<>();
     final HashMap<String, File> blobFiles = new HashMap<>();
 
@@ -166,7 +167,8 @@ public class BrowserActivity extends Activity {
 
         w.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                if (adsOff) return AdBlock.intercept(r.getUrl());
+                dbg.request(r.getUrl().toString());
+                if (adsOff) { WebResourceResponse ad = AdBlock.intercept(r.getUrl()); if (ad != null) dbg.add("AD FILTER", r.getUrl().toString()); return ad; }
                 return null;
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -180,12 +182,22 @@ public class BrowserActivity extends Activity {
                 }
                 return false;
             }
-            @Override public void onPageStarted(WebView v, String url, Bitmap icon) { bar.setVisibility(View.VISIBLE); }
+            @Override public void onPageStarted(WebView v, String url, Bitmap icon) { bar.setVisibility(View.VISIBLE); dbg.clearForPage(url); }
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                dbg.add("LOAD FAILED" + (r.isForMainFrame() ? " (page)" : ""), e.getErrorCode() + " " + e.getDescription() + "  " + r.getUrl());
+            }
+            @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse resp) {
+                dbg.add("HTTP " + resp.getStatusCode() + (r.isForMainFrame() ? " (page)" : ""), String.valueOf(r.getUrl()));
+            }
             @Override public void onPageFinished(WebView v, String url) { bar.setVisibility(View.GONE); showTitle(); }
         });
         w.setWebChromeClient(new WebChromeClient() {
             @Override public void onProgressChanged(WebView v, int p) { bar.setProgress(p); bar.setVisibility(p >= 100 ? View.GONE : View.VISIBLE); }
             @Override public void onReceivedTitle(WebView v, String t) { showTitle(); }
+            @Override public boolean onConsoleMessage(ConsoleMessage m) {
+                dbg.add("CONSOLE " + m.messageLevel(), m.message() + "  (" + m.sourceId() + ":" + m.lineNumber() + ")");
+                return false;
+            }
             @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, Message msg) {
                 if (!gesture) return false;
                 WebView tmp = new WebView(BrowserActivity.this);
@@ -341,7 +353,7 @@ public class BrowserActivity extends Activity {
 
     void menu() {
         String[] items = {"Back", "Forward", "Reload", "Save video on this page", "Downloads go to: " + Library.folder(cat),
-            desktop ? "Mobile site" : "Desktop site", adsOff ? "Ads: blocked (tap to allow)" : "Ads: allowed (tap to block)", "Share link", "Open in Chrome"};
+            desktop ? "Mobile site" : "Desktop site", adsOff ? "Ads: blocked (tap to allow)" : "Ads: allowed (tap to block)", "Share link", "Open in Chrome", "Debug report (share with Claude)"};
         new AlertDialog.Builder(this).setItems(items, (d, w) -> {
             switch (w) {
                 case 0: if (web.canGoBack()) web.goBack(); break;
@@ -368,8 +380,11 @@ public class BrowserActivity extends Activity {
                     startActivity(Intent.createChooser(s, "Share link"));
                     break;
                 }
-                default:
+                case 8:
                     try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl()))); } catch (Exception ignored) { }
+                    break;
+                default:
+                    dbg.report(this, web, sb -> sb.append("Ad filter: ").append(adsOff).append("\nDesktop site: ").append(desktop).append("\nDownloads go to: ").append(cat).append("\n"));
             }
         }).show();
     }

@@ -57,6 +57,9 @@ public class FlashBrowserActivity extends Activity {
     long lastRecUi;
     boolean collectQueued;
     boolean bootViaDocStart;
+    androidx.webkit.ScriptHandler bootHandler;
+    final DebugLog dbg = new DebugLog();
+    boolean safe, desktopUa = true;
     final int bg = 0xFF090C16, panel = 0xFF151A2C, accent = 0xFF35E8DA, fg = 0xFFFFFFFF, muted = 0xFFA3A9C2;
 
     int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
@@ -130,6 +133,13 @@ public class FlashBrowserActivity extends Activity {
         save.setVisibility(View.GONE);
         save.setOnClickListener(v -> saveGame());
         top.addView(save);
+        TextView more = new TextView(this);
+        more.setText("⋮");
+        more.setTextColor(0xFFFFFFFF);
+        more.setTextSize(22);
+        more.setGravity(Gravity.CENTER);
+        more.setOnClickListener(v -> menu());
+        top.addView(more, new LinearLayout.LayoutParams(dp(40), dp(44)));
         root.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -184,7 +194,7 @@ public class FlashBrowserActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(web, FlashWeb.BOOT, Collections.singleton("*"));
+            bootHandler = WebViewCompat.addDocumentStartJavaScript(web, FlashWeb.BOOT, Collections.singleton("*"));
             bootViaDocStart = true;
         }
 
@@ -198,17 +208,25 @@ public class FlashBrowserActivity extends Activity {
 
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onProgressChanged(WebView v, int p) { bar.setProgress(p); bar.setVisibility(p >= 100 ? View.INVISIBLE : View.VISIBLE); }
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                dbg.add("CONSOLE " + m.messageLevel(), m.message() + "  (" + m.sourceId() + ":" + m.lineNumber() + ")");
+                return false;
+            }
         });
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 if (FlashWeb.HOST.equals(u.getHost())) return FlashWeb.serve(FlashBrowserActivity.this, u);
+                dbg.request(u.toString());
                 String path = u.getPath() == null ? "" : u.getPath().toLowerCase(Locale.ROOT);
                 if (path.endsWith(".swf")) {
                     try { if (r.getRequestHeaders() != null) seenHeaders.put(u.toString(), new java.util.HashMap<>(r.getRequestHeaders())); } catch (Throwable ignored) { }
                     note(u.toString(), "");
                 }
-                if (adsOff) { WebResourceResponse ad = AdBlock.intercept(u); if (ad != null) return ad; }
+                if (adsOff && !safe) {
+                    WebResourceResponse ad = AdBlock.intercept(u);
+                    if (ad != null) { dbg.add(ad.getStatusCode() == 200 ? "AD SCRIPT REPLACED" : "AD BLOCKED", u.toString()); return ad; }
+                }
                 WebCache rc = rec;
                 if (rc != null) { WebResourceResponse x = rc.handle(r, uaStr, true); if (x != null) return x; }
                 return null;
@@ -216,20 +234,29 @@ public class FlashBrowserActivity extends Activity {
 
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String sch = r.getUrl().getScheme();
-                if (adsOff && AdBlock.blockedHost(r.getUrl().getHost())) return true;
+                if (adsOff && !safe && AdBlock.blockedHost(r.getUrl().getHost())) { dbg.add("NAVIGATION BLOCKED (ad site)", r.getUrl().toString()); return true; }
                 return !("http".equals(sch) || "https".equals(sch));
             }
 
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) {
+                dbg.add("LOAD FAILED" + (r.isForMainFrame() ? " (page)" : ""), e.getErrorCode() + " " + e.getDescription() + "  " + r.getUrl());
+            }
+
+            @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse resp) {
+                dbg.add("HTTP " + resp.getStatusCode() + (r.isForMainFrame() ? " (page)" : ""), String.valueOf(r.getUrl()));
+            }
+
             @Override public void onPageStarted(WebView v, String url, Bitmap icon) {
+                dbg.clearForPage(url);
                 synchronized (found) { found.clear(); }
                 ogImage = "";
                 runOnUiThread(() -> { save.setVisibility(View.GONE); save.setText("Save game"); });
                 addr.setText(url);
-                if (!bootViaDocStart) v.evaluateJavascript(FlashWeb.BOOT, null);
+                if (!bootViaDocStart && !safe) v.evaluateJavascript(FlashWeb.BOOT, null);
             }
 
             @Override public void onPageFinished(WebView v, String url) {
-                if (fit != null) fit.pageFinished();
+                if (fit != null && !safe) fit.pageFinished();
                 addr.setText(v.getTitle() == null || v.getTitle().isEmpty() ? url : v.getTitle());
                 for (int delay : new int[]{800, 2500, 6000, 12000}) v.postDelayed(() -> scan(), delay);
             }
@@ -321,6 +348,49 @@ public class FlashBrowserActivity extends Activity {
                 Toast.makeText(this, "Saved “" + g.title + "”. Find it in your Flash library.", Toast.LENGTH_LONG).show();
             }).setNegativeButton("Discard", (dd, k) -> WebCache.deleteTree(rc.dir)).show();
         }).setNegativeButton("Discard", (d, w) -> WebCache.deleteTree(rc.dir)).show();
+    }
+
+    void menu() {
+        String[] items = {"Debug report (share with Claude)", safe ? "Safe mode: ON (tap to turn off)" : "Safe mode (turn off ads filter, Flash emulator, Fit game)",
+            desktopUa ? "Switch to mobile site" : "Switch to desktop site", "Reload", "Open in Chrome"};
+        new AlertDialog.Builder(this).setItems(items, (d, w) -> {
+            if (w == 0) report();
+            else if (w == 1) setSafe(!safe);
+            else if (w == 2) {
+                desktopUa = !desktopUa;
+                web.getSettings().setUserAgentString(desktopUa ? FlashWeb.DESKTOP_UA : null);
+                uaStr = web.getSettings().getUserAgentString();
+                dbg.add("SETTING", desktopUa ? "desktop site" : "mobile site");
+                web.reload();
+            } else if (w == 3) web.reload();
+            else { try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(web.getUrl()))); } catch (Exception ignored) { } }
+        }).show();
+    }
+
+    void setSafe(boolean on) {
+        safe = on;
+        dbg.add("SETTING", "safe mode " + (on ? "on" : "off"));
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            if (on && bootHandler != null) { bootHandler.remove(); bootHandler = null; }
+            if (!on && bootHandler == null) bootHandler = WebViewCompat.addDocumentStartJavaScript(web, FlashWeb.BOOT, Collections.singleton("*"));
+        }
+        if (on && fit != null) { fit.stop(); web.evaluateJavascript(FitGame.JS + "window.__pfit(false)", null); }
+        Toast.makeText(this, on ? "Safe mode on: no ad filter, no Flash emulator, no Fit game. Reloading…" : "Safe mode off. Reloading…", Toast.LENGTH_LONG).show();
+        web.reload();
+    }
+
+    void report() {
+        dbg.report(this, web, sb -> {
+            sb.append("Safe mode: ").append(safe).append("\n");
+            sb.append("Ad filter: ").append(adsOff && !safe ? "on" : "off").append("\n");
+            sb.append("Desktop site: ").append(desktopUa).append("\n");
+            sb.append("Fit game: ").append(fit != null && fit.on ? "on, zoom " + fit.k + ", item " + (fit.pick + 1) : "off").append("\n");
+            synchronized (found) {
+                sb.append("Flash files seen: ").append(found.isEmpty() ? "none" : "").append("\n");
+                for (String u : found.keySet()) sb.append("   ").append(DebugLog.cut(u, 240)).append("\n");
+            }
+            sb.append("Game links collected on this site: ").append(entries.size()).append("\n");
+        });
     }
 
     void styleAds(TextView t) {
