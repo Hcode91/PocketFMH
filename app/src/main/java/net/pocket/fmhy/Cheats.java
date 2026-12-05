@@ -54,6 +54,36 @@ final class Cheats {
     }
     void setCustom(JSONArray a) { prefs.edit().putString("patches_" + id, a.toString()).apply(); }
 
+    /** Values frozen with Value search that are re-applied on every load: [{kind:"js"|"ls", key, path:[...], value}]. */
+    JSONArray freezes() {
+        try { return new JSONArray(prefs.getString("freezes_" + id, "[]")); } catch (Exception e) { return new JSONArray(); }
+    }
+    void setFreezes(JSONArray a) { prefs.edit().putString("freezes_" + id, a.toString()).apply(); }
+
+    private static boolean same(JSONObject f, String kind, String key, JSONArray path) {
+        return f != null && kind.equals(f.optString("kind")) && (kind.equals("js") || key.equals(f.optString("key")))
+            && String.valueOf(f.optJSONArray("path")).equals(String.valueOf(path));
+    }
+    void addFreeze(String kind, String key, JSONArray path, String num, boolean asString) {
+        removeFreeze(kind, key, path);
+        try {
+            JSONObject f = new JSONObject().put("kind", kind).put("key", key).put("path", path == null ? new JSONArray() : path);
+            if (asString) f.put("value", num);
+            else if (num.contains(".")) f.put("value", Double.parseDouble(num));
+            else f.put("value", Long.parseLong(num));
+            JSONArray a = freezes();
+            a.put(f);
+            setFreezes(a);
+        } catch (Exception ignored) { }
+    }
+    void removeFreeze(String kind, String key, JSONArray path) {
+        JSONArray a = freezes(), n = new JSONArray();
+        for (int i = 0; i < a.length(); i++) if (!same(a.optJSONObject(i), kind, key, path)) n.put(a.opt(i));
+        setFreezes(n);
+    }
+
+    Runnable valueSearch;
+
     boolean anyPatch() { return gems() || coins() || custom().length() > 0; }
 
     static boolean phoneOnline(Context c) {
@@ -72,6 +102,13 @@ final class Cheats {
             .append("setTimeout(function(){try{o.onerror&&o.onerror({type:'error'});o.onclose&&o.onclose({type:'close',code:1006})}catch(e){}},0);return o};")
             .append("WS.CONNECTING=0;WS.OPEN=1;WS.CLOSING=2;WS.CLOSED=3;window.WebSocket=WS;window.EventSource=function(){return {close:function(){},addEventListener:function(){}}};")
             .append("if(navigator.sendBeacon)navigator.sendBeacon=function(){return true}}catch(e){}");
+        JSONArray fz = freezes();
+        if (fz.length() > 0) sb.append("try{var FZ=").append(fz.toString()).append(";")
+            // Save-data values are written before the game reads them; game-object values are re-applied while it runs.
+            .append("FZ.forEach(function(f){if(f.kind!=='ls')return;try{if(!f.path.length){localStorage.setItem(f.key,String(f.value));return}")
+            .append("var j=JSON.parse(localStorage.getItem(f.key)),o=j;for(var i=0;i<f.path.length-1;i++)o=o[f.path[i]];o[f.path[f.path.length-1]]=f.value;localStorage.setItem(f.key,JSON.stringify(j))}catch(e){}});")
+            .append("setInterval(function(){FZ.forEach(function(f){if(f.kind!=='js')return;try{var o=window;for(var i=0;i<f.path.length-1;i++){o=o[f.path[i]];if(o==null)return}")
+            .append("var k=f.path[f.path.length-1];if(o[k]!==f.value)o[k]=f.value}catch(e){}})},200)}catch(e){}");
         long off = offset();
         if (off != 0) sb.append("try{var OFF=").append(off).append(";var RD=Date,now=RD.now.bind(RD);")
             .append("var D=function(a,b,c,d,e,f,g){if(!(this instanceof D))return new RD(now()+OFF).toString();var n=arguments.length;")
@@ -172,15 +209,16 @@ final class Cheats {
             "Internet for this game: BLOCKED (tap to allow)",
             "Skip time: +10 minutes", "Skip time: +1 hour", "Skip time: +1 day",
             gemsLabel, coinsLabel,
+            "Value search (find and change any number)…" + (freezes().length() > 0 ? " · " + freezes().length() + " frozen" : ""),
             "Custom patches (" + custom().length() + ")…",
         };
         new AlertDialog.Builder(a).setTitle("Cheats" + (offset() > 0 ? " · clock ahead " + span(offset()) : ""))
             .setItems(items, (d, w) -> {
                 if (w == 0) {
                     new AlertDialog.Builder(a).setTitle("Allow internet?")
-                        .setMessage("Gem and coin cheats and custom patches will be turned off first, so the game's servers don't see them. "
+                        .setMessage("Gem and coin cheats, frozen values and custom patches will be turned off first, so the game's servers don't see them. "
                             + "Skipped time stays: the game has already saved timestamps in the future, and winding the clock back would break its timers.")
-                        .setPositiveButton("Turn cheats off and allow", (x, y) -> { setGems(false); setCoins(false); setCustom(new JSONArray()); setBlocked(false); changed.reload(); })
+                        .setPositiveButton("Turn cheats off and allow", (x, y) -> { setGems(false); setCoins(false); setCustom(new JSONArray()); setFreezes(new JSONArray()); setBlocked(false); changed.reload(); })
                         .setNegativeButton("Cancel", null).show();
                 } else if (w >= 1 && w <= 3) {
                     long ms = w == 1 ? 10 * 60000L : w == 2 ? 3600000L : 86400000L;
@@ -189,6 +227,7 @@ final class Cheats {
                     changed.reload();
                 } else if (w == 4) { setGems(!gems()); changed.reload(); show(a, changed); }
                 else if (w == 5) { setCoins(!coins()); changed.reload(); show(a, changed); }
+                else if (w == 6) { if (valueSearch != null) valueSearch.run(); }
                 else editPatches(a, changed);
             })
             .setNegativeButton("Close", null).show();

@@ -106,6 +106,8 @@ public class WebGamePlayerActivity extends Activity {
             WebViewCompat.addDocumentStartJavaScript(web, NoServiceWorker.JS, Collections.singleton("*"));
         cheats = new Cheats(prefs, game.id);
         registerCheats();
+        final ValueSearch vs = new ValueSearch(this, web, cheats, () -> { registerCheats(); load(); });
+        cheats.valueSearch = vs::show;
         swRoute = r -> intercept(r, "SERVICE WORKER ");
         NoServiceWorker.route(swRoute);
         CookieManager.getInstance().setAcceptCookie(true);
@@ -203,7 +205,7 @@ public class WebGamePlayerActivity extends Activity {
             else if (w == 6 && cheats.blocked()) Toast.makeText(this, "This game is cut off from the internet (Cheats). Allow internet there first.", Toast.LENGTH_LONG).show();
             else if (w == 6) WholeGame.start(this, web, cache, game.startUrl == null || game.startUrl.isEmpty() ? game.pageUrl : game.startUrl, ua, null);
             else if (w == 7) cheats.show(this, () -> { registerCheats(); load(); });
-            else if (w == 8) load();
+            else if (w == 8) { registerCheats(); load(); }
             else if (w == 9) finish();
             else dbg.report(this, web, sb -> {
                 sb.append("Saved game: ").append(game.title).append(" (").append(cache.count()).append(" files, ").append(cache.bytes / 1048576).append(" MB)\n");
