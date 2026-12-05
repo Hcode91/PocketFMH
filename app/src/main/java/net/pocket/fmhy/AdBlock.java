@@ -47,7 +47,8 @@ final class AdBlock {
         + "roundStart:n,roundEnd:n,customEvent:n,gameplayStart:n,gameplayStop:n,commercialBreak:function(cb){try{cb&&cb()}catch(e){}return P()},"
         + "rewardedBreak:function(cb){try{cb&&cb()}catch(e){}return P(true)},displayAd:n,destroyAd:n,captureError:n,happyTime:n,muteAd:n,setDebug:n,"
         + "setDebugTouchOverlayController:n,enableEventTracking:n,setPlayerAge:n,logError:n,measure:n,sendHighscore:n,isAdBlocked:function(){return false},"
-        + "getUserId:function(){return P('')},shareableURL:function(){return P('')},getURLParam:function(k){try{return new URLSearchParams(location.search).get(k)||''}catch(e){return ''}}};})();";
+        + "getUserId:function(){return P('')},shareableURL:function(){return P('')},getURLParam:function(k){try{return new URLSearchParams(location.search).get(k)||''}catch(e){return ''}}};"
+        + "try{window.PokiSDK=new Proxy(window.PokiSDK,{get:function(t,k){if(k in t)return t[k];if(k==='then')return undefined;return function(){return P()}}})}catch(e){}})();";
 
     static final String CRAZY = "(function(){" + N
         + "var ad={requestAd:function(t,cb){cb=cb||{};try{cb.adStarted&&cb.adStarted()}catch(e){}try{cb.adFinished&&cb.adFinished()}catch(e){}},hasAdblock:function(){return P(false)},"
@@ -97,7 +98,7 @@ final class AdBlock {
         String url = u.toString().toLowerCase(Locale.ROOT);
         String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
         if (url.contains("poki-sdk") || host.equals("game-cdn.poki.com") && url.contains("/scripts/")) return js(POKI);
-        if (url.contains("crazygames-sdk") || (host.equals("sdk.crazygames.com") && url.endsWith(".js"))) return js(CRAZY);
+        // CrazyGames: the real SDK is kept (games need its settings, saves and user calls); its ads fail because the ad networks below are blocked.
         if (host.equals("html5.api.gamedistribution.com") && url.contains(".js")) return js(GD);
         if (host.equals("html5.api.gamemonetize.com") && url.contains("sdk")) return js(GAMEMONETIZE);
         if (url.contains("adsbygoogle.js")) return js(H5ADS);
