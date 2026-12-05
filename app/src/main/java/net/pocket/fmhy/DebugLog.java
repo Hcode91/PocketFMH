@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.net.Uri;
 import android.os.Build;
+import android.view.View;
 import android.webkit.WebView;
 import android.widget.Toast;
 import java.io.File;
@@ -33,8 +34,26 @@ final class DebugLog {
 
     private String stamp() { return String.format(Locale.ROOT, "%7.1fs", (System.currentTimeMillis() - start) / 1000.0); }
 
+    private final HashMap<String, Integer> seen = new HashMap<>();
+    private String lastKey = "";
+    private int lastRepeat;
+
+    /** Adds an event. The same message over and over (like graphics warnings) is kept a few times, then only counted. */
     synchronized void add(String kind, String text) {
-        events.addLast(stamp() + "  " + kind + "  " + cut(text, 600));
+        String t = cut(text, 600);
+        String key = kind + "|" + t.replaceAll("\\d+", "#");
+        int n = seen.containsKey(key) ? seen.get(key) + 1 : 1;
+        seen.put(key, n);
+        if (key.equals(lastKey)) {
+            lastRepeat++;
+            if (!events.isEmpty()) { events.removeLast(); }
+            events.addLast(stamp() + "  " + kind + "  " + t + "   (×" + (lastRepeat + 1) + ")");
+            return;
+        }
+        lastKey = key;
+        lastRepeat = 0;
+        if (n > 3) return;
+        events.addLast(stamp() + "  " + kind + "  " + t);
         while (events.size() > MAX_EVENTS) events.removeFirst();
     }
 
@@ -68,6 +87,36 @@ final class DebugLog {
     /** Builds the report, saves it (text + screenshot) to Library › Debug reports, and opens the share sheet. */
     void report(Activity a, WebView web, Extra extra) {
         Toast.makeText(a, "Making debug report…", Toast.LENGTH_SHORT).show();
+        capture(a, web, shot -> build(a, web, extra, shot));
+    }
+
+    interface ShotCb { void got(Bitmap b); }
+
+    /** Screenshot of the web view as shown on screen, including 3D (WebGL) graphics, which draw() misses. */
+    static void capture(Activity a, View v, ShotCb cb) {
+        int w = Math.max(1, v.getWidth()), h = Math.max(1, v.getHeight());
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                int[] at = new int[2];
+                v.getLocationInWindow(at);
+                Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                android.view.PixelCopy.request(a.getWindow(), new android.graphics.Rect(at[0], at[1], at[0] + w, at[1] + h), b,
+                    r -> cb.got(r == android.view.PixelCopy.SUCCESS ? b : drawn(v)), new android.os.Handler(android.os.Looper.getMainLooper()));
+                return;
+            } catch (Throwable ignored) { }
+        }
+        cb.got(drawn(v));
+    }
+
+    static Bitmap drawn(View v) {
+        try {
+            Bitmap b = Bitmap.createBitmap(Math.max(1, v.getWidth()), Math.max(1, v.getHeight()), Bitmap.Config.ARGB_8888);
+            v.draw(new Canvas(b));
+            return b;
+        } catch (Throwable t) { return null; }
+    }
+
+    private void build(Activity a, WebView web, Extra extra, Bitmap shot) {
         web.evaluateJavascript(SNAPSHOT, value -> {
             StringBuilder sb = new StringBuilder();
             String when = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date());
@@ -93,6 +142,13 @@ final class DebugLog {
             synchronized (this) {
                 sb.append("\n== Events: console, errors, blocked, pages (oldest first) ==\n");
                 for (String e : events) sb.append(e).append("\n");
+                ArrayList<Map.Entry<String, Integer>> rep = new ArrayList<>();
+                for (Map.Entry<String, Integer> m : seen.entrySet()) if (m.getValue() > 3) rep.add(m);
+                if (!rep.isEmpty()) {
+                    Collections.sort(rep, (x, y) -> y.getValue() - x.getValue());
+                    sb.append("\n== Repeated messages (shown only a few times above) ==\n");
+                    for (Map.Entry<String, Integer> m : rep) sb.append(String.format(Locale.ROOT, "%6d×  %s\n", m.getValue(), cut(m.getKey().replace('|', ' '), 300)));
+                }
                 sb.append("\n== Requests by site ==\n");
                 ArrayList<Map.Entry<String, Integer>> hs = new ArrayList<>(hosts.entrySet());
                 Collections.sort(hs, (x, y) -> y.getValue() - x.getValue());
@@ -109,8 +165,7 @@ final class DebugLog {
                 ArrayList<Uri> uris = new ArrayList<>();
                 uris.add(Library.uri(a, txt));
                 try {
-                    Bitmap shot = Bitmap.createBitmap(Math.max(1, web.getWidth()), Math.max(1, web.getHeight()), Bitmap.Config.ARGB_8888);
-                    web.draw(new Canvas(shot));
+                    if (shot == null) throw new IllegalStateException();
                     File jpg = Library.unique(dir, Library.clean(base) + ".jpg");
                     try (FileOutputStream o = new FileOutputStream(jpg)) { shot.compress(Bitmap.CompressFormat.JPEG, 85, o); }
                     shot.recycle();

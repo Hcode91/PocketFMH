@@ -31,6 +31,7 @@ public class WebGamePlayerActivity extends Activity {
     boolean adsOff = true;
     String ua = "";
     Controls controls;
+    final DebugLog dbg = new DebugLog();
     FitGame fit;
     int vw;
     ScriptHandler vwHandler;
@@ -79,19 +80,34 @@ public class WebGamePlayerActivity extends Activity {
         applyViewport();
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onConsoleMessage(ConsoleMessage m) {
+                dbg.add("CONSOLE " + m.messageLevel(), m.message() + "  (" + m.sourceId() + ":" + m.lineNumber() + ")");
+                return false;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                String u = r.getUrl().toString();
+                dbg.request(u);
                 WebResourceResponse off = AdBlock.offline(r.getUrl());
-                if (off != null) return off;
-                if (adsOff) { WebResourceResponse ad = AdBlock.intercept(r.getUrl()); if (ad != null) return ad; }
-                return cache.handle(r, ua, topUp);
+                if (off != null) { dbg.add("OFFLINE STAND-IN", u); return off; }
+                if (adsOff) { WebResourceResponse ad = AdBlock.intercept(r.getUrl()); if (ad != null) { dbg.add("AD FILTER", u); return ad; } }
+                WebResourceResponse x = cache.handle(r, ua, topUp);
+                if (x == null && u.startsWith("http")) dbg.add(topUp ? "NOT SAVED (fetch failed)" : "NOT IN SAVED COPY", r.getMethod() + " " + u);
+                return x;
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String sch = r.getUrl().getScheme();
                 return !("http".equals(sch) || "https".equals(sch));
             }
             @Override public void onPageFinished(WebView v, String url) { if (fit != null) fit.pageFinished(); }
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                dbg.add("LOAD FAILED" + (r.isForMainFrame() ? " (page)" : ""), e.getErrorCode() + " " + e.getDescription() + "  " + r.getUrl());
+            }
+            @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse resp) {
+                dbg.add("HTTP " + resp.getStatusCode() + (r.isForMainFrame() ? " (page)" : ""), String.valueOf(r.getUrl()));
+            }
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
                 if (!vwViaDocStart) v.evaluateJavascript(vwScript, null);
             }
@@ -146,7 +162,7 @@ public class WebGamePlayerActivity extends Activity {
         controls.releaseAll();
         String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", "Make game smaller", "Make game larger",
             adsOff ? "Ads: blocked (tap to allow)" : "Ads: allowed (tap to block)",
-            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Restart game", "Back to library"};
+            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Restart game", "Back to library", "Debug report (share with Claude)"};
         new AlertDialog.Builder(this).setTitle(game.title).setItems(items, (d, w) -> {
             if (w == 0) chooseLayout();
             else if (w == 1) { opacity = opacity >= 90 ? 20 : opacity + 20; prefs.edit().putInt("flashOpacity", opacity).apply(); buildPad(); controls.setOpacity(opacity); }
@@ -163,7 +179,12 @@ public class WebGamePlayerActivity extends Activity {
                 Toast.makeText(this, topUp ? "Files not yet saved will be fetched and kept. Play on to cover more of the game." : "Saved.", Toast.LENGTH_LONG).show();
             }
             else if (w == 6) load();
-            else finish();
+            else if (w == 7) finish();
+            else dbg.report(this, web, sb -> {
+                sb.append("Saved game: ").append(game.title).append(" (").append(cache.count()).append(" files, ").append(cache.bytes / 1048576).append(" MB)\n");
+                sb.append("Starts at: ").append(game.startUrl).append("\nSaved from: ").append(game.pageUrl).append("\n");
+                sb.append("Ad filter: ").append(adsOff).append(" · Adding missing files: ").append(topUp).append("\n");
+            });
         }).show();
     }
 

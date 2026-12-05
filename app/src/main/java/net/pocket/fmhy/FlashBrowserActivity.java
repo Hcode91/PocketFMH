@@ -281,7 +281,58 @@ public class FlashBrowserActivity extends Activity {
         Flashpoint.check(this, web.getTitle(), new String[]{url}, () -> confirmRecording(url));
     }
 
+    /** Rough "site" of a host: the last two labels (three for names like x.co.uk). */
+    static String site(String host) {
+        if (host == null) return "";
+        String[] p = host.toLowerCase(Locale.ROOT).split("\\.");
+        if (p.length <= 2) return host.toLowerCase(Locale.ROOT);
+        boolean cc = p[p.length - 1].length() == 2 && p[p.length - 2].length() <= 3;
+        int k = cc && p.length >= 3 ? 3 : 2;
+        StringBuilder sb = new StringBuilder();
+        for (int i = p.length - k; i < p.length; i++) sb.append(i > p.length - k ? "." : "").append(p[i]);
+        return sb.toString();
+    }
+
+    /**
+     * The game's own page when this page shows the game in a frame (as CrazyGames, Poki and similar portals do):
+     * the latest frame document from a different site than the portal, else the deepest frame that isn't the portal's
+     * own game wrapper. Null when the game isn't in a frame.
+     */
+    String gameFrame() {
+        String top = web.getUrl();
+        String topSite = top == null ? "" : site(Uri.parse(top).getHost());
+        ArrayList<String> docs;
+        synchronized (frameDocs) { docs = new ArrayList<>(frameDocs); }
+        for (int i = docs.size() - 1; i >= 0; i--) {
+            Uri u = Uri.parse(docs.get(i));
+            String h = u.getHost();
+            if (h == null || AdBlock.blockedHost(h) || h.contains("google") || h.contains("privacy") || h.contains("consent")) continue;
+            if (!site(h).equals(topSite)) return docs.get(i);
+        }
+        for (int i = docs.size() - 1; i >= 0; i--) {
+            Uri u = Uri.parse(docs.get(i));
+            String h = u.getHost(), path = u.getPath() == null ? "" : u.getPath();
+            if (h == null || AdBlock.blockedHost(h)) continue;
+            if (h.startsWith("games.") && site(h).equals(topSite) && path.endsWith("index.html")) continue;
+            if (path.length() > 1) return docs.get(i);
+        }
+        return null;
+    }
+
     void confirmRecording(String url) {
+        final String frame = gameFrame();
+        if (frame != null && !frame.equals(url)) {
+            Uri f = Uri.parse(frame);
+            new AlertDialog.Builder(this).setTitle("Save this game for offline")
+                .setItems(new String[]{"Record the game on its own page (recommended)\n" + f.getHost(), "Record this whole page\n" + Uri.parse(url).getHost()},
+                    (d, w) -> beginRecording(w == 0 ? frame : url))
+                .setNegativeButton("Cancel", null).show();
+            return;
+        }
+        beginRecording(url);
+    }
+
+    void beginRecording(String url) {
         new AlertDialog.Builder(this).setTitle("Save this game for offline")
             .setMessage("The page will reload. Then play the game for a minute or two, going through the menus and the first levels, so every file it needs is stored. Tap Stop when you're done.\n\nOnline games, and games that need a login or server, won't work offline.")
             .setPositiveButton("Start", (d, w) -> {
@@ -323,6 +374,7 @@ public class FlashBrowserActivity extends Activity {
         synchronized (rc) { docs = new ArrayList<>(rc.htmlDocs); }
         busy = rc.busiestHost();
         Collections.sort(docs, (a, b) -> Boolean.compare(!Uri.parse(b).getHost().equals(busy), !Uri.parse(a).getHost().equals(busy)));
+        if (docs.contains(page)) { docs.remove(page); docs.add(0, page); }
         if (docs.isEmpty()) docs.add(page);
         while (docs.size() > 8) docs.remove(docs.size() - 1);
         String[] labels = new String[docs.size()];
