@@ -28,6 +28,7 @@ final class Flashpoint {
 
     static final class Hit {
         String id = "", title = "", platform = "", developer = "", source = "";
+        int score;
         String line() {
             StringBuilder sb = new StringBuilder(title);
             String extra = (platform.isEmpty() ? "" : platform) + (developer.isEmpty() ? "" : (platform.isEmpty() ? "" : " · ") + developer);
@@ -102,12 +103,44 @@ final class Flashpoint {
         return out;
     }
 
-    /** Flashpoint entries that are the same game: same title, or the same original web page or file. */
+    static final Set<String> STOP = new HashSet<>(Arrays.asList("the", "a", "an", "of", "and", "game", "games", "flash", "online", "free", "play",
+        "version", "fan", "edition", "remake", "html5", "unblocked", "full", "demo", "v1", "v2"));
+
+    static ArrayList<String> words(String t) {
+        ArrayList<String> out = new ArrayList<>();
+        if (t == null) return out;
+        for (String w : t.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) if ((w.length() >= 2 || (w.length() == 1 && Character.isDigit(w.charAt(0)))) && !STOP.contains(w) && !out.contains(w)) out.add(w);
+        return out;
+    }
+
+    /** How sure we are that a Flashpoint entry is this game: 100 same title, 95 same address, lower for close titles, 0 no match. */
+    static int score(Hit h, String title, Set<String> keys) {
+        String a = norm(title), b = norm(h.title);
+        if (!a.isEmpty() && a.equals(b)) return 100;
+        if (!h.source.isEmpty()) for (String part : h.source.split("[\\s;,]+")) if (keys.contains(keyOf(part))) return 95;
+        ArrayList<String> wa = words(title), wb = words(h.title);
+        if (wa.isEmpty() || wb.isEmpty()) return 0;
+        String sa = String.join("", wa), sb = String.join("", wb);
+        if (sa.equals(sb)) return 90;
+        if (Math.min(sa.length(), sb.length()) >= 5 && (sa.contains(sb) || sb.contains(sa))) return 75;
+        int common = 0;
+        for (String w : wa) if (wb.contains(w)) common++;
+        if (common == wa.size()) return 65;
+        double j = common / (double) (wa.size() + wb.size() - common);
+        return j >= 0.5 ? 45 : 0;
+    }
+
+    /** Flashpoint entries that are (or may be) this game, best first: exact title or address, then close titles. */
     static ArrayList<Hit> find(String title, String... urls) {
-        LinkedHashMap<String, Hit> out = new LinkedHashMap<>();
         LinkedHashSet<String> queries = new LinkedHashSet<>();
         String t = cleanTitle(title);
-        if (t.length() >= 2) queries.add(t);
+        if (t.length() >= 2) {
+            queries.add(t);
+            String noThe = t.replaceFirst("(?i)^the\\s+", "");
+            if (!noThe.equals(t)) queries.add(noThe);
+            ArrayList<String> w = words(t);
+            if (w.size() >= 2) queries.add(String.join(" ", w));
+        }
         HashSet<String> keys = new HashSet<>();
         for (String u : urls) {
             if (u == null || u.isEmpty()) continue;
@@ -115,18 +148,23 @@ final class Flashpoint {
             if (k.length() > 3) keys.add(k);
             if (u.toLowerCase(Locale.ROOT).contains(".swf")) { String n = FlashLib.titleFromUrl(u); if (n.length() >= 3) queries.add(n); }
         }
+        HashMap<String, Integer> best = new HashMap<>();
+        LinkedHashMap<String, Hit> all = new LinkedHashMap<>();
         for (String q : queries) {
             try {
                 for (Hit h : search(q)) {
-                    boolean same = !norm(t).isEmpty() && norm(h.title).equals(norm(t));
-                    if (!same) same = !norm(q).isEmpty() && norm(h.title).equals(norm(q));
-                    if (!same && !h.source.isEmpty()) for (String part : h.source.split("[\\s;,]+")) if (keys.contains(keyOf(part))) { same = true; break; }
-                    if (same) out.put(h.id, h);
+                    int sc = Math.max(score(h, t, keys), score(h, q, keys));
+                    if (sc <= 0) continue;
+                    Integer old = best.get(h.id);
+                    if (old == null || sc > old) { best.put(h.id, sc); all.put(h.id, h); }
                 }
             } catch (Exception ignored) { }
-            if (out.size() >= 5) break;
         }
-        return new ArrayList<>(out.values());
+        ArrayList<Hit> out = new ArrayList<>(all.values());
+        Collections.sort(out, (x, y) -> best.get(y.id) - best.get(x.id));
+        for (Hit h : out) h.score = best.get(h.id);
+        while (out.size() > 8) out.remove(out.size() - 1);
+        return out;
     }
 
     static void play(Activity a, String id) {
@@ -184,20 +222,24 @@ final class Flashpoint {
     static void offer(Activity a, ArrayList<Hit> hits, Runnable proceed) {
         boolean has = installed(a);
         Hit h = hits.get(0);
-        String msg = "“" + h.title + "”" + (h.platform.isEmpty() ? "" : " (" + h.platform + ")")
-            + " is in the Flashpoint archive. ARMFlash plays it with all its files, which usually works better than saving the game here."
-            + (has ? "" : "\n\nARMFlash isn't installed yet.");
-        AlertDialog.Builder b = new AlertDialog.Builder(a).setTitle("Already in Flashpoint").setMessage(msg)
+        boolean sure = h.score >= 90;
+        if (sure && hits.size() == 1) {
+            String msg = "“" + h.title + "”" + (h.platform.isEmpty() ? "" : " (" + h.platform + ")")
+                + " is in the Flashpoint archive. ARMFlash plays it with all its files, which usually works better than saving the game here."
+                + (has ? "" : "\n\nARMFlash isn't installed yet.");
+            AlertDialog.Builder b = new AlertDialog.Builder(a).setTitle("Already in Flashpoint").setMessage(msg)
+                .setNeutralButton("Save here anyway", (d, w) -> proceed.run())
+                .setNegativeButton("Cancel", null);
+            if (has) b.setPositiveButton("Play in ARMFlash", (d, w) -> play(a, h.id));
+            else b.setPositiveButton("Get ARMFlash", (d, w) -> offerInstall(a));
+            b.show();
+            return;
+        }
+        String[] lines = new String[hits.size()];
+        for (int i = 0; i < lines.length; i++) lines[i] = hits.get(i).line();
+        new AlertDialog.Builder(a).setTitle(sure ? "In Flashpoint · tap one to play in ARMFlash" : "Possibly in Flashpoint · tap one to play in ARMFlash")
+            .setItems(lines, (d, k) -> { if (has) play(a, hits.get(k).id); else offerInstall(a); })
             .setNeutralButton("Save here anyway", (d, w) -> proceed.run())
-            .setNegativeButton("Cancel", null);
-        if (hits.size() > 1 && has) {
-            b.setPositiveButton("Choose version", (d, w) -> {
-                String[] lines = new String[hits.size()];
-                for (int i = 0; i < lines.length; i++) lines[i] = hits.get(i).line();
-                new AlertDialog.Builder(a).setTitle("Play in ARMFlash").setItems(lines, (x, k) -> play(a, hits.get(k).id)).show();
-            });
-        } else if (has) b.setPositiveButton("Play in ARMFlash", (d, w) -> play(a, h.id));
-        else b.setPositiveButton("Get ARMFlash", (d, w) -> offerInstall(a));
-        b.show();
+            .setNegativeButton("Cancel", null).show();
     }
 }
