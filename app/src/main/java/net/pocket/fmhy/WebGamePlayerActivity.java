@@ -39,6 +39,8 @@ public class WebGamePlayerActivity extends Activity {
     String vwScript = "";
     NoServiceWorker.Handler swRoute;
     Cheats cheats;
+    /** True for a minute while Download whole game reads the game's file list (it may need to fetch a script). */
+    volatile boolean listing;
     ScriptHandler cheatHandler;
 
     /** (Re)installs the cheat page script (clock shift, no live connections when offline). */
@@ -55,7 +57,9 @@ public class WebGamePlayerActivity extends Activity {
         if (off != null) { dbg.add(via + "OFFLINE STAND-IN", u); return off; }
         if (adsOff) { WebResourceResponse ad = AdBlock.intercept(r.getUrl()); if (ad != null) { dbg.add(via + "AD FILTER", u); return ad; } }
         boolean cut = cheats != null && cheats.blocked();
-        WebResourceResponse x = cache.handle(r, ua, topUp && !cut);
+        // While blocked, "Add missing files" may still download game files (GET only); anything else, like the
+        // game's server calls (progress sync, metrics, purchases), never leaves the phone.
+        WebResourceResponse x = cache.handle(r, ua, topUp || listing);
         if (x != null) return cheats != null ? cheats.patch(x) : x;
         if (u.startsWith("http")) dbg.add(via + (cut ? "BLOCKED (game is offline)" : topUp ? "NOT SAVED (fetch failed)" : "NOT IN SAVED COPY"), r.getMethod() + " " + u);
         return cut && u.startsWith("http") ? Cheats.refuse(r) : null;
@@ -185,7 +189,7 @@ public class WebGamePlayerActivity extends Activity {
         controls.releaseAll();
         String[] items = {"On-screen keys…", "Key opacity: " + opacity + "%", "Make game smaller", "Make game larger",
             adsOff ? "Ads: blocked (tap to allow)" : "Ads: allowed (tap to block)",
-            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Download whole game (all levels)…", "Cheats…" + (cheats.blocked() ? " (offline)" : ""), "Restart game", "Back to library", "Debug report (share with Claude)"};
+            topUp ? "Adding missing files: ON (tap to stop)" : "Add missing files while I play", "Download whole game (all levels)…", "Cheats & offline…" + (cheats.blocked() ? "" : " (game is online)"), "Restart game", "Back to library", "Debug report (share with Claude)"};
         new AlertDialog.Builder(this).setTitle(game.title).setItems(items, (d, w) -> {
             if (w == 0) chooseLayout();
             else if (w == 1) { opacity = opacity >= 90 ? 20 : opacity + 20; prefs.edit().putInt("flashOpacity", opacity).apply(); buildPad(); controls.setOpacity(opacity); }
@@ -197,13 +201,15 @@ public class WebGamePlayerActivity extends Activity {
             }
             else if (w == 4) { adsOff = !adsOff; prefs.edit().putBoolean("adblock", adsOff).apply(); load(); }
             else if (w == 5) {
-                if (!topUp && cheats.blocked()) { Toast.makeText(this, "This game is cut off from the internet (Cheats). Allow internet there first.", Toast.LENGTH_LONG).show(); return; }
                 topUp = !topUp;
                 if (!topUp) cache.save();
                 Toast.makeText(this, topUp ? "Files not yet saved will be fetched and kept. Play on to cover more of the game." : "Saved.", Toast.LENGTH_LONG).show();
             }
-            else if (w == 6 && cheats.blocked()) Toast.makeText(this, "This game is cut off from the internet (Cheats). Allow internet there first.", Toast.LENGTH_LONG).show();
-            else if (w == 6) WholeGame.start(this, web, cache, game.startUrl == null || game.startUrl.isEmpty() ? game.pageUrl : game.startUrl, ua, null);
+            else if (w == 6) {
+                listing = true;
+                web.postDelayed(() -> listing = false, 60000);
+                WholeGame.start(this, web, cache, game.startUrl == null || game.startUrl.isEmpty() ? game.pageUrl : game.startUrl, ua, null);
+            }
             else if (w == 7) cheats.show(this, () -> { registerCheats(); load(); });
             else if (w == 8) { registerCheats(); load(); }
             else if (w == 9) finish();

@@ -40,7 +40,11 @@ final class Cheats {
 
     Cheats(SharedPreferences prefs, String id) { this.prefs = prefs; this.id = id; }
 
-    boolean blocked() { return prefs.getBoolean("offline_" + id, false); }
+    /** Saved games are cut off from the internet unless the player allows it (progress stays on the phone). */
+    boolean blocked() { return prefs.getBoolean("offline_" + id, true); }
+    /** Publish names hidden inside the game's script wrappers so Value search can reach them (on unless turned off). */
+    boolean expose() { return prefs.getBoolean("expose_" + id, true); }
+    void setExpose(boolean b) { prefs.edit().putBoolean("expose_" + id, b).apply(); }
     void setBlocked(boolean b) { prefs.edit().putBoolean("offline_" + id, b).apply(); }
     long offset() { return prefs.getLong("timeoff_" + id, 0); }
     void addOffset(long ms) { prefs.edit().putLong("timeoff_" + id, offset() + ms).apply(); }
@@ -131,9 +135,10 @@ final class Cheats {
 
     /** Applies active patches to a text file from the saved copy; returns the original if nothing changes. */
     WebResourceResponse patch(WebResourceResponse x) {
-        if (x == null || !anyPatch()) return x;
+        if (x == null || !(anyPatch() || expose())) return x;
         String mime = x.getMimeType() == null ? "" : x.getMimeType().toLowerCase(Locale.ROOT);
         boolean js = mime.contains("javascript") || mime.contains("ecmascript");
+        boolean html = mime.contains("html");
         boolean text = js || mime.startsWith("text/") || mime.contains("json");
         if (!text) return x;
         try {
@@ -147,6 +152,8 @@ final class Cheats {
             String s = new String(raw, "UTF-8"), orig = s;
             if (js && gems()) s = apply(s, GEMS, "gems");
             if (js && coins()) s = apply(s, COINS, "coins");
+            if (js && expose()) { String t = ScopeExpose.transform(s); if (t != null) { s = t; count("expose"); } }
+            if (html && expose()) s = ScopeExpose.stripIntegrity(s);
             JSONArray c = custom();
             for (int i = 0; i < c.length(); i++) {
                 JSONObject p = c.optJSONObject(i);
@@ -194,7 +201,7 @@ final class Cheats {
             boolean online = phoneOnline(a);
             AlertDialog.Builder d = new AlertDialog.Builder(a).setTitle("Cheats need offline play")
                 .setMessage((online ? "Your phone is online. " : "Your phone is offline. ")
-                    + "So the game's servers never see your changes (they could overwrite or flag your progress), cheats only work with this game cut off from the internet.\n\n"
+                    + "You allowed this game online. So its servers never see your changes (they could overwrite or flag your progress), cheats only work with it cut off from the internet again. Your progress is kept on the phone either way.\n\n"
                     + "Blocking stops this game reaching the internet, whatever your phone's connection. Android doesn't let apps turn off your phone's Wi-Fi or data, "
                     + "but you can do that too from the internet panel.")
                 .setPositiveButton("Block internet for this game", (x, w) -> { setBlocked(true); changed.reload(); show(a, changed); })
@@ -209,6 +216,7 @@ final class Cheats {
             "Internet for this game: BLOCKED (tap to allow)",
             "Skip time: +10 minutes", "Skip time: +1 hour", "Skip time: +1 day",
             gemsLabel, coinsLabel,
+            "Search hidden game code: " + (expose() ? "ON" + (matched("expose") ? "" : " (nothing hidden found)") : "off (tap if a game won't load)"),
             "Value search (find and change any number)…" + (freezes().length() > 0 ? " · " + freezes().length() + " frozen" : ""),
             "Custom patches (" + custom().length() + ")…",
         };
@@ -227,7 +235,8 @@ final class Cheats {
                     changed.reload();
                 } else if (w == 4) { setGems(!gems()); changed.reload(); show(a, changed); }
                 else if (w == 5) { setCoins(!coins()); changed.reload(); show(a, changed); }
-                else if (w == 6) { if (valueSearch != null) valueSearch.run(); }
+                else if (w == 6) { setExpose(!expose()); changed.reload(); show(a, changed); }
+                else if (w == 7) { if (valueSearch != null) valueSearch.run(); }
                 else editPatches(a, changed);
             })
             .setNegativeButton("Close", null).show();

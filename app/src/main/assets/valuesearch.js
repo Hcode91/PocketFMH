@@ -15,8 +15,19 @@
 
   function walk(t) {
     var out = [], seen = new WeakSet(), queue = [], count = 0;
+    // Hidden game code first: names the app published from inside sealed script wrappers (window.__pocketScopes).
+    try {
+      (window.__pocketScopes || []).forEach(function (sc, si) {
+        Object.keys(sc).forEach(function (k) {
+          var v; try { v = sc[k]; } catch (e) { return; }
+          var p = ['__pocketScopes', String(si), k];
+          if (matches(v, t)) out.push({o: sc, k: k, p: p});
+          else if (v && (typeof v === 'object' || (typeof v === 'function' && !isNative(v)))) queue.push([v, p, 1]);
+        });
+      });
+    } catch (e) { }
     Object.keys(window).forEach(function (k) {
-      if (SKIP[k] || /^on/.test(k) || /^webkit/.test(k)) return;
+      if (SKIP[k] || k === '__pocketScopes' || /^on/.test(k) || /^webkit/.test(k)) return;
       var v; try { v = window[k]; } catch (e) { return; }
       if (matches(v, t)) out.push({o: window, k: k, p: [k]});
       if (v && (typeof v === 'object' || (typeof v === 'function' && !isNative(v)))) queue.push([v, [k], 1]);
@@ -112,7 +123,7 @@
 
   function all() {
     var r = [];
-    js.forEach(function (c, i) { r.push({id: 'j' + i, kind: 'js', label: c.p.join('.'), path: c.p}); });
+    js.forEach(function (c, i) { r.push({id: 'j' + i, kind: 'js', label: c.p[0] === '__pocketScopes' ? 'hidden code › ' + c.p.slice(2).join('.') : c.p.join('.'), path: c.p}); });
     ls.forEach(function (c, i) { r.push({id: 'l' + i, kind: 'ls', label: 'save: ' + c.key + (c.p.length ? ' › ' + c.p.join('.') : ''), key: c.key, path: c.p}); });
     for (var i = 0; i < nHi && r.length < 400; i++) r.push({id: 'i' + i, kind: 'wasm', label: 'memory 0x' + (hi[i] * 4).toString(16) + ' (whole number)'});
     for (var j = 0; j < nHf && r.length < 400; j++) r.push({id: 'f' + j, kind: 'wasm', label: 'memory 0x' + (hf[j] * 4).toString(16) + ' (decimal)'});
