@@ -43,6 +43,7 @@ public class BrowserActivity extends Activity {
     boolean adsOff = true, desktop;
     Ui.Theme th;
     final DebugLog dbg = new DebugLog();
+    ComicSaver comic;
     final HashMap<String, FileOutputStream> blobs = new HashMap<>();
     final HashMap<String, File> blobFiles = new HashMap<>();
 
@@ -165,6 +166,8 @@ public class BrowserActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
         w.addJavascriptInterface(new BlobBridge(), "PocketDl");
+        comic = new ComicSaver(this, w, dbg);
+        w.addJavascriptInterface(comic, "PocketComic");
 
         w.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
@@ -353,7 +356,7 @@ public class BrowserActivity extends Activity {
     // ------------------------------------------------------------------ menu
 
     void menu() {
-        String[] items = {"Back", "Forward", "Reload", "Save video on this page", "Downloads go to: " + Library.folder(cat),
+        String[] items = {"Back", "Forward", "Reload", "Save video on this page", "Save page images as a comic (.cbz)", "Downloads go to: " + Library.folder(cat),
             desktop ? "Mobile site" : "Desktop site", adsOff ? "Ads: blocked (tap to allow)" : "Ads: allowed (tap to block)", "Share link", "Open in Chrome", "Debug report (share with Claude)"};
         new AlertDialog.Builder(this).setItems(items, (d, w) -> {
             switch (w) {
@@ -361,27 +364,28 @@ public class BrowserActivity extends Activity {
                 case 1: if (web.canGoForward()) web.goForward(); break;
                 case 2: web.reload(); break;
                 case 3: saveVideoOnPage(); break;
-                case 4: {
+                case 4: comic.start(cat); break;
+                case 5: {
                     String[] cs = Library.categories();
                     new AlertDialog.Builder(this).setTitle("Save downloads into").setItems(cs, (x, k) -> cat = cs[k]).show();
                     break;
                 }
-                case 5:
+                case 6:
                     desktop = !desktop;
                     web.getSettings().setUserAgentString(desktop ? FlashWeb.DESKTOP_UA : null);
                     web.reload();
                     break;
-                case 6:
+                case 7:
                     adsOff = !adsOff;
                     getSharedPreferences("pocket", 0).edit().putBoolean("adblock", adsOff).apply();
                     web.reload();
                     break;
-                case 7: {
+                case 8: {
                     Intent s = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, web.getUrl());
                     startActivity(Intent.createChooser(s, "Share link"));
                     break;
                 }
-                case 8:
+                case 9:
                     try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl()))); } catch (Exception ignored) { }
                     break;
                 default:
