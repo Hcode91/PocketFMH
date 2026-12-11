@@ -32,7 +32,15 @@
     }
     return '';
   }
-  function dirOf(u) { if (/^data:/i.test(u)) return ''; var q = u.split(/[?#]/)[0]; return q.substring(0, q.lastIndexOf('/') + 1); }
+  function hostOf(u) { try { return new URL(u).host; } catch (e) { return ''; } }
+  // Pages of one comic share a "shape": same host and same address layout, even when every page sits in its own
+  // folder with a long unique id (blogger-style) or has a different page number in its name.
+  function dirOf(u) {
+    if (/^data:/i.test(u)) return '';
+    var path;
+    try { path = new URL(u).pathname; } catch (e) { path = u.split(/[?#]/)[0]; }
+    return hostOf(u) + path.replace(/[A-Za-z0-9_\-]{20,}/g, 'X').replace(/\d+/g, '0');
+  }
 
   // ---- the images already on this page
   var items = [];
@@ -50,12 +58,22 @@
   Object.keys(groups).forEach(function (d) { if (groups[d] > top) { top = groups[d]; mainDir = d; } });
   var live = [], seen = {};
   items.forEach(function (x) { if (dirOf(x.u) === mainDir && !seen[x.u]) { seen[x.u] = 1; live.push(x.u); } });
-  log('on this page: ' + live.length + ' images in ' + mainDir);
+  log('on this page: ' + live.length + ' images, ' + items.length + ' candidates in ' + Object.keys(groups).length + ' groups, main ' + mainDir);
+
+  // ---- last resort: image addresses written anywhere in the page (hidden items, inline data)
+  function sourceScan() {
+    var ref = mainEl ? pick(mainEl, location.href) : (items[0] ? items[0].u : '');
+    if (!ref) return [];
+    var key = dirOf(ref), host = hostOf(ref), text = '';
+    try { text = document.documentElement.outerHTML.replace(/\\\//g, '/').replace(/&amp;/g, '&'); } catch (e) { return []; }
+    var m = text.match(/https?:\/\/[^\s"'<>\\)]+/g) || [], out = [], got = {};
+    m.forEach(function (u) { if (!got[u] && hostOf(u) === host && dirOf(u) === key && !JUNK.test(u)) { got[u] = 1; out.push(u); } });
+    return out;
+  }
 
   // ---- a page's main image, found in HTML fetched from another address. Some sites put every page image in its
   // own folder, so the match is by host, id/class and folder together rather than folder alone.
   var PAGEISH = /(page|scan|comic|chapter|reader|manga|ppp|photo|image)/i;
-  function hostOf(u) { try { return new URL(u).host; } catch (e) { return ''; } }
   var mainEl = null;
   items.forEach(function (x) { if (!mainEl && dirOf(x.u) === mainDir) mainEl = x.el; });
   var mainHost = mainEl ? hostOf(pick(mainEl, location.href)) : '';
@@ -94,8 +112,8 @@
       for (var i = 0; i < opts.length; i++) {
         var v = (opts[i].value || '').trim(), t = (opts[i].textContent || '').trim(), u = '';
         if (/^https?:|^\//.test(v) || /\//.test(v)) u = abs(v);
-        else if (/^\d+$/.test(v) && /\/\d+\/?$/.test(location.pathname)) u = abs(location.href.replace(/\/\d+(\/?)(?=[?#]|$)/, '/' + v + '$1'));
-        else if (/^\d+$/.test(t) && /\/\d+\/?$/.test(location.pathname)) u = abs(location.href.replace(/\/\d+(\/?)(?=[?#]|$)/, '/' + t + '$1'));
+        else if (!/^#\d+$/.test(location.hash) && /^\d+$/.test(v) && /\/\d+\/?$/.test(location.pathname)) u = abs(location.href.replace(/\/\d+(\/?)(?=[?#]|$)/, '/' + v + '$1'));
+        else if (!/^#\d+$/.test(location.hash) && /^\d+$/.test(t) && /\/\d+\/?$/.test(location.pathname)) u = abs(location.href.replace(/\/\d+(\/?)(?=[?#]|$)/, '/' + t + '$1'));
         if (u && u.indexOf(location.origin) === 0) { urls.push(u); ok++; }
       }
       var uniq = urls.filter(function (x, k) { return urls.indexOf(x) === k; });
@@ -158,6 +176,11 @@
   try {
     var sel = selectUrls();
     log('dropdown pages: ' + sel.length);
+    if (live.length <= 1) {
+      var scan = sourceScan();
+      log('addresses found in page source: ' + scan.length);
+      if (scan.length > live.length && scan.length >= 2) return done(scan, 'page source');
+    }
     if (sel.length > live.length) viaPages(sel, 'page dropdown');
     else if (live.length >= 2) done(live, 'images on the page');
     else if (live.length === 1) crawl();
