@@ -44,24 +44,37 @@
     items.push({ el: im, u: u, area: loaded ? im.naturalWidth * im.naturalHeight : 90000 });
   });
   var groups = {};
-  items.forEach(function (x) { var d = dirOf(x.u); groups[d] = (groups[d] || 0) + x.area; });
+  var notCover = items.filter(function (x) { return !/(cover|thumb|poster)/i.test(x.u); });
+  (notCover.length ? notCover : items).forEach(function (x) { var d = dirOf(x.u); groups[d] = (groups[d] || 0) + x.area; });
   var mainDir = null, top = -1;
   Object.keys(groups).forEach(function (d) { if (groups[d] > top) { top = groups[d]; mainDir = d; } });
   var live = [], seen = {};
   items.forEach(function (x) { if (dirOf(x.u) === mainDir && !seen[x.u]) { seen[x.u] = 1; live.push(x.u); } });
   log('on this page: ' + live.length + ' images in ' + mainDir);
 
-  // ---- a page's main image, found in HTML fetched from another address
+  // ---- a page's main image, found in HTML fetched from another address. Some sites put every page image in its
+  // own folder, so the match is by host, id/class and folder together rather than folder alone.
   var PAGEISH = /(page|scan|comic|chapter|reader|manga|ppp|photo|image)/i;
+  function hostOf(u) { try { return new URL(u).host; } catch (e) { return ''; } }
+  var mainEl = null;
+  items.forEach(function (x) { if (!mainEl && dirOf(x.u) === mainDir) mainEl = x.el; });
+  var mainHost = mainEl ? hostOf(pick(mainEl, location.href)) : '';
+  var mainId = mainEl ? (mainEl.id || '') : '', mainCls = mainEl ? (mainEl.getAttribute('class') || '') : '';
   function mainOf(doc, base) {
-    var imgs = [].slice.call(doc.images || doc.querySelectorAll('img')), i, u, fall = '';
-    for (i = 0; i < imgs.length; i++) {
-      u = pick(imgs[i], base);
-      if (!u) continue;
-      if (mainDir && dirOf(u) === mainDir) return u;
-      if (!fall && PAGEISH.test((imgs[i].id || '') + ' ' + (imgs[i].className || ''))) fall = u;
-    }
-    return mainDir ? '' : fall;
+    var imgs = [].slice.call(doc.querySelectorAll('img')), best = '', bs = -1;
+    imgs.forEach(function (im) {
+      var u = pick(im, base);
+      if (!u) return;
+      var s = 0, cls = im.getAttribute('class') || '';
+      if (mainDir && dirOf(u) === mainDir) s += 6;
+      if (mainHost && hostOf(u) === mainHost) s += 4;
+      if (mainId && im.id === mainId) s += 3;
+      if (mainCls && cls === mainCls) s += 3;
+      if (PAGEISH.test((im.id || '') + ' ' + cls)) s += 1;
+      if (/(cover|thumb|poster)/i.test(u)) s -= 3;
+      if (s > bs) { bs = s; best = u; }
+    });
+    return bs >= 3 ? best : '';
   }
   function fetchDoc(u) {
     var ac = window.AbortController ? new AbortController() : null;
